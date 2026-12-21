@@ -1,5 +1,7 @@
 package com.wycstudios.runner.android.ui.navigation
 
+import android.content.Intent
+import com.wycstudios.runner.android.isHubReturn
 import com.wycstudios.runner.android.services.keepalive.NotificationDeepLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -105,6 +107,22 @@ class AppRouterTest {
     }
 
     @Test
+    fun onlyExactHubReturnViewIsAccepted() {
+        val uri = "runner://hub/sign-in"
+        assertTrue(isHubReturn(Intent.ACTION_VIEW, uri, Intent.FLAG_ACTIVITY_NEW_TASK))
+        assertFalse(isHubReturn(Intent.ACTION_VIEW, uri, Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+        assertFalse(isHubReturn(NotificationDeepLink.ACTION_OPEN_DEEP_LINK, uri, 0))
+        assertFalse(isHubReturn(null, uri, 0))
+        for (other in listOf(
+            null, validUri, "https://hub/sign-in", "runner://hub", "runner://hub:443/sign-in",
+            "runner://user@hub/sign-in", "runner://hub/%73ign-in", "runner://hub.example/sign-in",
+            "$uri/", "$uri?", "$uri?code=ignored", "$uri#fragment",
+        )) {
+            assertFalse(isHubReturn(Intent.ACTION_VIEW, other, 0))
+        }
+    }
+
+    @Test
     fun hubSignInCompletionPreservesPendingRelayConfirmationAndHandlesOnboarding() {
         // FirstLaunch -> Relay-only pairing link -> HubSignIn -> returns to ConfirmPairingLink.
         val relayOnlyUri = "runner://pair?v=1&fp=2f4b9d0138ac1232931f&k=$validSecret&n=Mac+Studio&r=42"
@@ -131,6 +149,12 @@ class AppRouterTest {
         router3.navigate(Destination.HubSignIn)
         assertFalse(router3.onHubSignInCompleted())
         assertEquals(Destination.SettingsAccount, router3.current)
+
+        for (router in listOf(router1, router2, router3)) {
+            val completed = router.state.value
+            assertFalse(router.onHubSignInCompleted())
+            assertEquals(completed, router.state.value)
+        }
     }
 
     @Test

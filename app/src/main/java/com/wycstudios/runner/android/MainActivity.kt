@@ -1,6 +1,7 @@
 package com.wycstudios.runner.android
 
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -24,6 +25,7 @@ import com.wycstudios.runner.android.ui.theme.RunnerTheme
 import com.wycstudios.runner.android.ui.theme.RunnerThemes
 
 class MainActivity : ComponentActivity() {
+    private var wasStopped = false
     private var lastAppliedLightSystemBars: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,6 +104,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        wasStopped = true
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as RunnerApp).container.accountStore.onActivityResumed(wasStopped)
+        wasStopped = false
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -172,3 +185,25 @@ class MainActivity : ComponentActivity() {
         container.router.handlePairingDeepLink(rawUri = raw, intentKey = intentKey)
     }
 }
+
+class HubReturnActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null &&
+            isHubReturn(intent.action, intent.dataString, intent.flags) &&
+            (application as RunnerApp).container.accountStore.claimBrowserReturn()
+        ) {
+            startActivity(
+                Intent(this, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                ),
+            )
+        }
+        finish()
+    }
+}
+
+internal fun isHubReturn(action: String?, uri: String?, flags: Int): Boolean =
+    action == Intent.ACTION_VIEW &&
+        uri == "runner://hub/sign-in" &&
+        flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0

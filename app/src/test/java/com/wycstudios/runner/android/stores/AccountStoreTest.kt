@@ -23,7 +23,6 @@ import com.wycstudios.runner.android.services.keystore.PairedHostKeys
 import com.wycstudios.runner.android.services.keystore.SecretStore
 import com.wycstudios.runner.android.services.keystore.SecretStoreException
 import com.wycstudios.runner.android.testsupport.InMemorySecretStore
-import com.wycstudios.runner.android.ui.onboarding.EnrollmentResumeWaker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -450,7 +449,7 @@ class AccountStoreTest {
         assertEquals(listOf(0L, 10_000L, 30_000L, 70_000L, 130_000L, 190_000L, 195_000L, 207_000L), pollTimesMs)
         assertFalse("Should still be sleeping in 17s wait before wakeup", polling.isCompleted)
 
-        store.wakeEnrollmentPoll()
+        store.onActivityResumed(wasStopped = true)
         runCurrent()
         assertEquals(EnrollmentState.Approved, polling.await().getOrThrow())
         assertEquals(
@@ -574,7 +573,7 @@ class AccountStoreTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun enrollmentResumeWakerHandlesFirstPauseBeforeRecompositionDuringLongBackoff() = runTest {
+    fun manualBrowserReturnBeforeRecompositionWakesLongBackoff() = runTest {
         val secretStore = InMemorySecretStore()
         val validCred = "rcc_" + "w".repeat(43)
         val pollTimesMs = mutableListOf<Long>()
@@ -597,7 +596,7 @@ class AccountStoreTest {
                 Result.success(
                     HttpJsonResponse(
                         200,
-                        """{"deviceCode":"pV8m2Qy1nX0bJk3sTq7wE5rLc9aZ4hUd6gFiYoN1MjA","userCode":"BCDF-GHJK","verificationUri":"https://runner.example/hosts/add","expiresIn":600,"interval":5}""",
+                        """{"deviceCode":"pV8m2Qy1nX0bJk3sTq7wE5rLc9aZ4hUd6gFiYoN1MjA","userCode":"BCDF-GHJK","verificationUri":"https://runner.example/hosts/add","verificationUriComplete":"https://runner.example/hosts/add?code=BCDF-GHJK","expiresIn":600,"interval":5}""",
                     ),
                 )
             } else {
@@ -606,12 +605,10 @@ class AccountStoreTest {
             }
         }
         val store = AccountStore(secretStore, AccountService(http), clockMs = { testScheduler.currentTime })
-        // Stable observer registered while SignedOut (before startEnrollment / recomposition).
-        val waker = EnrollmentResumeWaker { store.wakeEnrollmentPoll() }
-
-        store.startEnrollment(ClientEnrollmentInfo("Pixel", osVersion = "Android 16"), "https://runner.example").getOrThrow()
-        // ON_PAUSE arrives immediately when Chrome launches, before any Enrolling recomposition.
-        waker.onPause()
+        val enrolling = store.startEnrollment(
+            ClientEnrollmentInfo("Pixel", osVersion = "Android 16"), "https://runner.example",
+        ).getOrThrow()
+        store.beginBrowserVisit(enrolling)
 
         val polling = async { store.pollUntilFinished() }
         // Advance into the 60s backoff wait (0, 10s, 30s, 70s -> sleeping until 130s).
@@ -621,10 +618,121 @@ class AccountStoreTest {
         assertFalse(polling.isCompleted)
 
         // First return from Chrome Custom Tab wakes polling immediately instead of waiting out 60s!
-        waker.onResume()
+        store.onActivityResumed(wasStopped = false)
+        assertFalse(store.claimBrowserReturn())
         runCurrent()
         assertEquals(EnrollmentState.Approved, polling.await().getOrThrow())
         assertEquals(listOf(0L, 10_000L, 30_000L, 70_000L, 72_000L), pollTimesMs)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun browserVisitIsOneShotAndBoundToAnUnexpiredEnrollment() = runTest {
+        val http = RecordingHttpClient { url, _, _ ->
+            val body = if (url.endsWith("StartEnrollment")) {
+                """{"deviceCode":"opaque","userCode":"BCDF-GHJK","verificationUri":"https://runner.example/hosts/add","verificationUriComplete":"https://runner.example/hosts/add?code=BCDF-GHJK&x=a%2Fb#section","expiresIn":30}"""
+            } else {
+                """{"state":"ENROLLMENT_STATE_DENIED"}"""
+            }
+            Result.success(HttpJsonResponse(200, body))
+        }
+        val store = AccountStore(InMemorySecretStore(), AccountService(http)) { testScheduler.currentTime }
+        suspend fun start() = store.startEnrollment(
+            ClientEnrollmentInfo("Pixel", osVersion = "Android 16"), "https://runner.example",
+        ).getOrThrow()
+        assertFalse(store.claimBrowserReturn())
+        val first = start()
+        assertFalse(store.claimBrowserReturn())
+        assertEquals(
+            "https://runner.example/hosts/add?code=BCDF-GHJK&x=a%2Fb&app=runner-android#section",
+            store.beginBrowserVisit(first),
+        )
+        assertTrue(store.claimBrowserReturn())
+        assertFalse(store.claimBrowserReturn())
+        store.onActivityResumed(wasStopped = true)
+        assertFalse(store.claimBrowserReturn())
+        assertEquals(1, http.calls.size)
+        assertTrue(store.state.value === first)
+        assertNull(store.currentCredential())
+
+        store.beginBrowserVisit(first)
+        store.cancelEnrollment()
+        assertFalse(store.claimBrowserReturn())
+        val second = start()
+        assertNull(store.beginBrowserVisit(first))
+        store.beginBrowserVisit(second)
+        advanceTimeBy(30_000)
+        assertFalse(store.claimBrowserReturn())
+        assertNull(store.beginBrowserVisit(second))
+        assertEquals(EnrollmentState.Expired, store.pollOnce().getOrThrow())
+
+        store.beginBrowserVisit(start())
+        assertEquals(EnrollmentState.Denied, store.pollOnce().getOrThrow())
+        assertFalse(store.claimBrowserReturn())
+        assertNull(store.currentCredential())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun callbackDuringPendingPollQueuesOneWakeEvenWithTwoActivityOwners() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val polls = mutableListOf<Long>()
+        val http = object : JsonHttpClient {
+            override suspend fun postJson(url: String, bodyJson: String, bearerToken: Secret?): Result<HttpJsonResponse> {
+                val body = if (url.endsWith("StartEnrollment")) {
+                    """{"deviceCode":"opaque","userCode":"BCDF-GHJK","verificationUri":"https://runner.example/hosts/add","verificationUriComplete":"https://runner.example/hosts/add?code=BCDF-GHJK","interval":5}"""
+                } else {
+                    assertTrue(url.endsWith("PollEnrollment"))
+                    polls.add(testScheduler.currentTime)
+                    if (polls.size == 1) gate.await()
+                    if (polls.size < 3) {
+                        """{"state":"ENROLLMENT_STATE_PENDING"}"""
+                    } else {
+                        """{"state":"ENROLLMENT_STATE_APPROVED","clientId":"501","credential":"rcc_${"w".repeat(43)}"}"""
+                    }
+                }
+                return Result.success(HttpJsonResponse(200, body))
+            }
+        }
+        val secrets = InMemorySecretStore()
+        val store = AccountStore(secrets, AccountService(http)) { testScheduler.currentTime }
+        val enrolling = store.startEnrollment(
+            ClientEnrollmentInfo("Pixel", osVersion = "Android 16"), "https://runner.example",
+        ).getOrThrow()
+        store.beginBrowserVisit(enrolling)
+        val polling = async { store.pollUntilFinished() }
+        advanceTimeBy(200)
+        assertTrue(store.claimBrowserReturn())
+        store.onActivityResumed(wasStopped = true)
+        val recreated = async { store.pollUntilFinished() }
+        runCurrent()
+        assertEquals(listOf(0L), polls)
+        advanceTimeBy(6_000)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(0L, 6_200L), polls)
+        assertNull(store.currentCredential())
+        assertFalse(store.claimBrowserReturn())
+        store.onActivityResumed(wasStopped = false)
+        runCurrent()
+        assertEquals(listOf(0L, 6_200L), polls)
+        store.beginBrowserVisit(enrolling)
+        advanceTimeBy(500)
+        assertTrue(store.claimBrowserReturn())
+        store.onActivityResumed(wasStopped = false)
+        runCurrent()
+        assertEquals(listOf(0L, 6_200L), polls)
+
+        // Reopen the tab, then let the regular poll finish just before the browser returns.
+        store.beginBrowserVisit(enrolling)
+        assertEquals(EnrollmentState.Approved, polling.await().getOrThrow())
+        assertTrue(recreated.await().exceptionOrNull() is CancellationException)
+        assertTrue(store.claimBrowserReturn())
+        store.onActivityResumed(wasStopped = true)
+        assertFalse(store.claimBrowserReturn())
+        assertEquals("501", store.currentCredential()?.clientId)
+        assertFalse(AccountStore(secrets, AccountService(http)).claimBrowserReturn())
+        assertEquals(listOf(0L, 6_200L, 11_200L), polls)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

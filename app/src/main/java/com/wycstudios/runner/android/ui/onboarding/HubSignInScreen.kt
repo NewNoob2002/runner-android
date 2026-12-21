@@ -20,7 +20,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -37,9 +36,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.wycstudios.runner.android.BuildConfig
 import com.wycstudios.runner.android.models.DEFAULT_ORIGIN
 import com.wycstudios.runner.android.models.SecretRedactor
@@ -76,6 +72,10 @@ fun HubSignInScreen(
     var copiedNotice by remember { mutableStateOf(false) }
     var handledSignedInIdentity by remember { mutableStateOf<Pair<String, String>?>(null) }
 
+    fun openBrowser(enrolling: AccountState.Enrolling) {
+        accountStore.beginBrowserVisit(enrolling)?.let { ExternalLinks.openInCustomTab(context, it) }
+    }
+
     // Key polling strictly to enrollment identity + explicit retry attempt so unrelated updates never restart it.
     val enrollingKey = (accountState as? AccountState.Enrolling)?.let { it.origin to it.userCode }
     LaunchedEffect(enrollingKey, pollAttempt) {
@@ -86,22 +86,6 @@ fun HubSignInScreen(
                 pollError = SecretRedactor.redact(err.message ?: "Sign-in polling failed.")
             }
         }
-    }
-
-    // Keep the lifecycle observer stable across SignedOut -> Enrolling transitions so an ON_PAUSE
-    // dispatched before recomposition when launching Chrome Custom Tab still wakes polling on return.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, accountStore) {
-        val waker = EnrollmentResumeWaker { accountStore.wakeEnrollmentPoll() }
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> waker.onPause()
-                Lifecycle.Event.ON_RESUME -> waker.onResume()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Fire approval handoff at most once per signed-in identity (unaffected by host sync updates).
@@ -172,12 +156,7 @@ fun HubSignInScreen(
                             RunnerPrimaryButton(
                                 text = "Open Runner Hub",
                                 icon = RunnerIcons.ExternalLink,
-                                onClick = {
-                                    ExternalLinks.openInCustomTab(
-                                        context,
-                                        state.verificationUriComplete.ifBlank { state.verificationUri },
-                                    )
-                                },
+                                onClick = { openBrowser(state) },
                             )
                             RunnerSecondaryButton(
                                 text = if (copiedNotice) "Code copied" else "Copy code",
@@ -266,12 +245,7 @@ fun HubSignInScreen(
                                         val res = accountStore.startEnrollment(info, originInput.trim())
                                         starting = false
                                         res.fold(
-                                            onSuccess = { enrolling ->
-                                                ExternalLinks.openInCustomTab(
-                                                    context,
-                                                    enrolling.verificationUriComplete.ifBlank { enrolling.verificationUri },
-                                                )
-                                            },
+                                            onSuccess = ::openBrowser,
                                             onFailure = { err ->
                                                 localError = SecretRedactor.redact(
                                                     err.message ?: "Unable to start sign-in.",
@@ -309,23 +283,6 @@ fun HubSignInScreen(
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
-        }
-    }
-}
-
-internal class EnrollmentResumeWaker(
-    private val onWake: () -> Unit,
-) {
-    private var paused: Boolean = false
-
-    fun onPause() {
-        paused = true
-    }
-
-    fun onResume() {
-        if (paused) {
-            paused = false
-            onWake()
         }
     }
 }
