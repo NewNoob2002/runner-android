@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ SplashScreen without an icon background uses a 288x288 dp canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288"
+    tools:ignore="VectorRaster">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M104.57,97.08 L129.49,122.00 L104.57,146.92"
+        android:strokeAlpha="0.28"
+        android:strokeColor="@color/launch_accent"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="16.02" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M131.27,97.08 L156.19,122.00 L131.27,146.92"
+        android:strokeAlpha="0.55"
+        android:strokeColor="@color/launch_accent"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="16.02" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M157.97,97.08 L182.89,122.00 L157.97,146.92"
+        android:strokeColor="@color/launch_accent"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="17.10" />
+</vector>

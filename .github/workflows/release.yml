@@ -1,0 +1,144 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_NDK_VERSION: "29.0.14206865"
+      ANDROID_COMPILE_SDK: "37.0"
+      ANDROID_BUILD_TOOLS: "37.0.0"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android platform, build-tools, and NDK
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Set up Zig 0.17.1
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Determine release version
+        id: version
+        run: |
+          version_code="1"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+            version="${tag#v}"
+            if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+              major=$((10#${BASH_REMATCH[1]}))
+              minor=$((10#${BASH_REMATCH[2]}))
+              patch=$((10#${BASH_REMATCH[3]}))
+              computed=$((major * 10000 + minor * 100 + patch))
+              if (( computed < 1 )); then
+                computed=1
+              fi
+              version_code="${computed}"
+            fi
+          else
+            tag="v0.1.0-manual"
+            version="0.1.0"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "RUNNER_VERSION_NAME=${version}" >> "$GITHUB_ENV"
+          echo "RUNNER_VERSION_CODE=${version_code}" >> "$GITHUB_ENV"
+
+      - name: Configure optional release signing
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.RUNNER_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.RUNNER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RUNNER_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RUNNER_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            ks_path="${RUNNER_TEMP}/runner-release.keystore"
+            printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$ks_path"
+            chmod 600 "$ks_path"
+            echo "RUNNER_KEYSTORE_PATH=${ks_path}" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Signing secrets not configured; building unsigned release APK."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run unit tests
+        run: make test
+
+      - name: Build release APK
+        env:
+          RUNNER_KEYSTORE_PASSWORD: ${{ secrets.RUNNER_KEYSTORE_PASSWORD }}
+          RUNNER_KEY_ALIAS: ${{ secrets.RUNNER_KEY_ALIAS }}
+          RUNNER_KEY_PASSWORD: ${{ secrets.RUNNER_KEY_PASSWORD }}
+        run: make release
+
+      - name: Verify 16 KB page alignment and package release assets
+        run: |
+          mkdir -p dist
+          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
+            apk_src="app/build/outputs/apk/release/app-release.apk"
+            apk_name="runner-android-${{ steps.version.outputs.tag }}.apk"
+          else
+            apk_src="app/build/outputs/apk/release/app-release-unsigned.apk"
+            apk_name="runner-android-${{ steps.version.outputs.tag }}-unsigned.apk"
+          fi
+          if [[ ! -f "$apk_src" ]]; then
+            echo "Expected release APK at $apk_src" >&2
+            ls -la app/build/outputs/apk/release/ >&2 || true
+            exit 1
+          fi
+          bash scripts/verify-16k-apk.sh "$apk_src"
+          cp "$apk_src" "dist/${apk_name}"
+          (cd dist && sha256sum "${apk_name}" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/runner-release.keystore"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: runner-android-${{ steps.version.outputs.tag }}
+          path: dist/
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${{ steps.version.outputs.tag }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.apk dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" dist/*.apk dist/SHA256SUMS.txt \
+              --title "Runner Android ${tag}" \
+              --generate-notes
+          fi

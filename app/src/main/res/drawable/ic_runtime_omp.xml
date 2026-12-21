@@ -1,0 +1,14 @@
+<!-- oh-my-pi mark from can1357/oh-my-pi (MIT, Copyright (c) 2025 Mario Zechner, 2025-2026 Can Boluk, 2026 Stencil Labs, Inc.) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="28"
+    android:viewportHeight="28">
+    <group
+        android:translateX="2"
+        android:translateY="2">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M 0 0.8 h 24 v 4.8 h -4.8 v 17.6 h -4.8 V 5.6 H 9.6 v 11.733 H 4.8 V 5.6 H 0 z" />
+    </group>
+</vector>

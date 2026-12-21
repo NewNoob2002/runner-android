@@ -1,0 +1,25 @@
+# Issue #11 LAN latency emulator QA
+
+## Candidate and environment
+
+On 2026-12-21, tested `fix/11-lan-latency` at `3ff70af898f5981bf5205da8f8bc78442577477e` with frozen uncommitted patch SHA-256 `2af5f59029cdc7c548d7dc113221606d9a7cb036951a85722c981ae17f7435bb`. The reviewed Debug APK and the base APK pulled from the emulator both had SHA-256 `5265ba64d97879197c11f9e3f6ce96241f7d1948df48bce31397955d84480bfc`. Installed and launched with `make -o build emu DEVICE=emulator-5554 DEBUG_APK=<reviewed-apk>` to use the frozen build. The coder reported 132 passing JVM tests, clean lint and a clean `git diff --check`.
+
+Used `runner_phone` in portrait at 1080 × 2424, Android 17 API 37, ARM64, with a disposable Android user. The operator held the shared QA lock and provided Runner Smoke Dev 0.22.1 on macOS, then a second isolated dev identity for the standby check. The development CLI confirmed the `com.wycstudios.runner-dev/runnerd.sock` namespace and verified direct `lan` connections. Drove the Android UI with `adb shell input` and UI hierarchy dumps. Evidence names below are relative to `/tmp/runner-android-qa-11-latency/`.
+
+## Live results
+
+| Result | Check | Observation | Evidence |
+|---|---|---|---|
+| Passed | Fresh pairing and reported LAN latency | The first connected label was `LAN` with no number. The first numeric label was `LAN · 1 ms`. All 82 numeric samples from the 12 fps connection recording read 1 ms. Sessions, the host switcher and Computer Detail showed 1–2 ms after settling. | `fresh-lan-strip.mp4`, `fresh-rtt-samples.txt`, `sessions-fresh.png`, `host-switcher.png`, `computer-detail.png` |
+| Passed | Active terminal traffic, receipt continuity and resume | Ran a numbered 300-line shell stream with 512-character payloads for about 46 seconds. Android rendered lines 13, 194 and 224 before, during and after a Home → Runner round trip, then line 300 and `QA11-RTT-DONE`. The dev CLI independently captured the live shell's progress and final marker. Sessions showed 3 ms after the stream. | `terminal-stream-early.png`, `terminal-stream-periodic.png`, `terminal-resume.png`, `terminal-stream-end.png`, `terminal-periodic-markers.txt`, `terminal-end-markers.txt`, `sessions-after-traffic.png` |
+| Passed | Foreground and periodic LAN display | On Sessions, Home for four seconds then resume. The display showed 5 ms at the first capture and one-second recheck, then 2 ms at the periodic capture 31 seconds later. A separate warm return showed 4 ms before and approximately one second after return. | `foreground-before.png`, `foreground-half-second.png`, `foreground-recheck.png`, `periodic-rtt.png`, `warm-before.png`, `warm-after.png` |
+| Passed | Standby LAN probe and Test & Save | Paired the second dev identity as the active host. The first host appeared as `LAN · Standby` in the switcher and `Standby · LAN` in Computers. Its Computer Detail LAN row showed 1 ms. Opened the standby LAN row and tapped **Test & Save** for the existing endpoint. The editor closed on success and the standby row updated to 2 ms. | `standby-switcher.png`, `standby-map.png`, `standby-detail.png`, `standby-probe-editor.png`, `standby-probe-saved.png` |
+| Passed | Reconnect, overview and catalog | Disabled emulator Wi-Fi and mobile data. Sessions showed Offline and offered Retry. Restored both radios and Sessions returned to `LAN · 1 ms` automatically. The dev TCP listener showed a changed client endpoint. The Projects view repopulated, the terminal project picker listed the new QA project, and reopening the same QA shell restored its final marker and accepted `echo QA11-RECONNECTED`. | `reconnect-offline.png`, `reconnect-online.png`, `connection-evidence.txt`, `catalog-after-reconnect.png`, `terminal-reconnected.png`, `terminal-reconnect-input.png` |
+
+The terminal screenshots corroborate visible continuity with the automated credit-receipt regressions. The UI captures sample RTT changes and do not count individual Ping messages. The emulator console's temporary 180 ms delay setting did not reproduce a high direct LAN reading. The UI showed 5 ms under that setting and on return. Restored the console delay to its original 0 ms and verified both radios were enabled. The foreground pass reflects the observed LAN return and periodic behavior on this emulator.
+
+## Teardown and verdict
+
+Stopped the QA shell and verified it was absent from live sessions. Revoked both QA pairings and verified the first dev instance's original paired-device set was intact. The first user-removal command ran while the disposable profile was still stopping. After restarting the AVD, verified that only the owner remained, then stopped the AVD. The reviewed APK remains installed as the emulator's shared app package. The operator confirmed the requested teardown of both dev wrappers, the isolated second daemon and the lock. The empty QA catalog fixture was left for optional operator cleanup. See `cleanup.txt`.
+
+**NO REMAINING MUST-FIX QA ISSUES.** All selected emulator checks passed.

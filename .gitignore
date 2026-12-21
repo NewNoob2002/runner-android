@@ -1,0 +1,37 @@
+# Gradle
+.gradle/
+.kotlin/
+build/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing and secrets
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+
+# Native / Rust / Zig artifacts (if a native core crate or library is added)
+target/
+zig-cache/
+.zig-cache/
+zig-out/
+
+# OS
+.DS_Store
+*.swp
+*~
+
+# Claude / local agent settings
+.claude/settings.local.json
+
+# Branch worktrees
+.worktrees/

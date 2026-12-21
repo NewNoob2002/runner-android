@@ -1,0 +1,184 @@
+package com.wycstudios.runner.android.ui.theme
+
+import com.wycstudios.runner.android.stores.AppPreferences
+import com.wycstudios.runner.android.stores.PreferencesStore
+import com.wycstudios.runner.android.stores.TerminalCursorStyle
+import com.wycstudios.runner.android.stores.TerminalTypingMode
+import com.wycstudios.runner.android.ui.components.AvatarHue
+import com.wycstudios.runner.android.ui.components.PixelAvatarSpec
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class ThemeAndPreferencesTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun twelvePairedThemesHaveUniqueIdsAndExpectedTokens() {
+        assertEquals(12, RunnerThemes.ALL.size)
+        assertEquals(6, RunnerThemes.DARK_THEMES.size)
+        assertEquals(6, RunnerThemes.LIGHT_THEMES.size)
+        assertEquals(12, RunnerThemes.ALL.map { it.id }.toSet().size)
+        assertTrue(RunnerThemes.DARK_THEMES.none { it.isLight })
+        assertTrue(RunnerThemes.LIGHT_THEMES.all { it.isLight })
+
+        assertEquals(0xFF1C1D23L, RunnerThemes.RunnerDark.bg)
+        assertEquals(0xFF24262DL, RunnerThemes.RunnerDark.panel)
+        assertEquals(0xFFDCDCE0L, RunnerThemes.RunnerDark.fg)
+        assertEquals(0xFF00FF9CL, RunnerThemes.RunnerDark.accent)
+        assertEquals(0xFFE2E4E9L, RunnerThemes.RunnerLight.bg)
+        assertEquals(0xFFECE7DFL, RunnerThemes.RunnerLight.terminal.background)
+    }
+
+    @Test
+    fun themeResolutionHonorsModeSystemThemeAndInvalidFallback() {
+        assertEquals(
+            RunnerThemes.RunnerDark,
+            RunnerThemes.resolve(AppearanceMode.Auto, systemDark = true, darkThemeId = "carbon", lightThemeId = "runner-light"),
+        )
+        assertEquals(
+            RunnerThemes.RunnerLight,
+            RunnerThemes.resolve(AppearanceMode.Auto, systemDark = false, darkThemeId = "carbon", lightThemeId = "runner-light"),
+        )
+        assertEquals(
+            RunnerThemes.CatppuccinLatte,
+            RunnerThemes.resolve(AppearanceMode.Light, systemDark = true, darkThemeId = "tokyo-night", lightThemeId = "catppuccin-latte"),
+        )
+        assertEquals(
+            RunnerThemes.TokyoNight,
+            RunnerThemes.resolve(AppearanceMode.Dark, systemDark = false, darkThemeId = "tokyo-night", lightThemeId = "catppuccin-latte"),
+        )
+        assertEquals(
+            RunnerThemes.RunnerDark,
+            RunnerThemes.resolve(AppearanceMode.Dark, systemDark = true, darkThemeId = "nonexistent", lightThemeId = "nonexistent"),
+        )
+        assertEquals(
+            RunnerThemes.RunnerLight,
+            RunnerThemes.resolve(AppearanceMode.Light, systemDark = false, darkThemeId = "nonexistent", lightThemeId = "nonexistent"),
+        )
+    }
+
+    @Test
+    fun preferencesStorePersistsAndNormalizesThemeAndTerminalSettings() {
+        val dir = tempFolder.newFolder("prefs")
+        val store = PreferencesStore(dir, defaultDeviceName = "Pixel 9")
+
+        store.setAppearanceMode(AppearanceMode.Light)
+        store.setDarkThemeId("catppuccin-mocha")
+        store.setLightThemeId("rose-pine-dawn")
+        store.setUiTextSizeSp(19)
+        store.setTerminalFontName("System Monospace")
+        store.setTerminalFontSizeSp(15)
+        store.setTerminalLineHeight(1.44f)
+        store.setTerminalCursorStyle(TerminalCursorStyle.Bar)
+        store.setTerminalCursorBlink(true)
+        store.setTerminalTypingMode(TerminalTypingMode.Draft)
+        store.setTerminalKeyboardOnOpen(true)
+        store.setTerminalKeepAwake(false)
+        store.setAgentKeyRow(listOf("esc", "paste", "return", "esc", "invalid-token"))
+        store.setShellKeyRow(listOf("tab", "^C"))
+        store.setHasSkippedOnboarding(true)
+        store.setKeepAliveEnabled(true)
+        store.setNotifyMissionFinished(true)
+
+        val reloaded = PreferencesStore(dir, defaultDeviceName = "Pixel 9").current
+        assertEquals(AppearanceMode.Light, reloaded.appearanceMode)
+        assertEquals("catppuccin-mocha", reloaded.darkThemeId)
+        assertEquals("rose-pine-dawn", reloaded.lightThemeId)
+        assertEquals(19, reloaded.uiTextSizeSp)
+        assertEquals("System Monospace", reloaded.terminalFontName)
+        assertEquals(15, reloaded.terminalFontSizeSp)
+        assertEquals(1.4f, reloaded.terminalLineHeight, 0.001f)
+        assertEquals(TerminalCursorStyle.Bar, reloaded.terminalCursorStyle)
+        assertTrue(reloaded.terminalCursorBlink)
+        assertEquals(TerminalTypingMode.Draft, reloaded.terminalTypingMode)
+        assertTrue(reloaded.terminalKeyboardOnOpen)
+        assertFalse(reloaded.terminalKeepAwake)
+        assertEquals(listOf("esc", "paste", "return"), reloaded.agentKeyRow)
+        assertEquals(listOf("tab", "^C"), reloaded.shellKeyRow)
+        assertTrue(reloaded.hasSkippedOnboarding)
+        assertTrue(reloaded.keepAliveEnabled)
+        assertTrue(reloaded.notifyMissionFinished)
+
+        // Clamping out-of-range values and empty key rows falls back safely.
+        store.setUiTextSizeSp(99)
+        store.setTerminalFontSizeSp(2)
+        store.setTerminalLineHeight(Float.NaN)
+        store.setAgentKeyRow(emptyList())
+        assertEquals(AppPreferences.MAX_UI_TEXT_SIZE_SP, store.current.uiTextSizeSp)
+        assertEquals(AppPreferences.MIN_TERMINAL_FONT_SIZE_SP, store.current.terminalFontSizeSp)
+        assertEquals(AppPreferences.DEFAULT_TERMINAL_LINE_HEIGHT, store.current.terminalLineHeight, 0.001f)
+        assertEquals(AppPreferences.DEFAULT_AGENT_KEY_ROW, store.current.agentKeyRow)
+
+        // Corrupt JSON gracefully resets to defaults.
+        File(dir, PreferencesStore.FILE_NAME).writeText("{corrupt")
+        val recovered = PreferencesStore(dir, defaultDeviceName = "Fold 8").current
+        assertEquals("Fold 8", recovered.deviceName)
+        assertEquals(AppearanceMode.Auto, recovered.appearanceMode)
+    }
+
+    @Test
+    fun defaultKeyRowsMigrateLegacyCtrlIAndPreserveBackwardCompatibleTokens() {
+        assertEquals(
+            listOf("esc", "^C", "ctrl", "tab", "paste", "return"),
+            AppPreferences.DEFAULT_AGENT_KEY_ROW,
+        )
+        assertEquals(
+            listOf("tab", "ctrl", "alt", "^C", "^D", "|"),
+            AppPreferences.DEFAULT_SHELL_KEY_ROW,
+        )
+        assertFalse("^I" in AppPreferences.ALL_KEY_BAR_TOKENS)
+        for (token in listOf("ctrl", "alt", "shiftTab", "^R", "|", "/", "@", "~", "up", "down", "left", "right", "^Z", "^L")) {
+            assertTrue("Expected $token in ALL_KEY_BAR_TOKENS", token in AppPreferences.ALL_KEY_BAR_TOKENS)
+        }
+
+        // Legacy ^I migrates to tab and deduplicates cleanly against an existing tab token.
+        assertEquals(
+            listOf("esc", "^C", "tab", "paste", "return"),
+            AppPreferences.normalizeKeyRow(
+                listOf("esc", "^C", "^I", "paste", "return"),
+                AppPreferences.DEFAULT_AGENT_KEY_ROW,
+            ),
+        )
+        assertEquals(
+            listOf("tab", "^C"),
+            AppPreferences.normalizeKeyRow(
+                listOf("tab", "^I", "^C"),
+                AppPreferences.DEFAULT_SHELL_KEY_ROW,
+            ),
+        )
+        // Legacy directional and control tokens remain valid.
+        val legacySaved = listOf("up", "down", "left", "right", "^Z", "^L")
+        assertEquals(legacySaved, AppPreferences.normalizeKeyRow(legacySaved, AppPreferences.DEFAULT_SHELL_KEY_ROW))
+
+        // Persisted preferences.json with legacy ^I upgrades seamlessly on load.
+        val dir = tempFolder.newFolder("legacy-key-row")
+        File(dir, PreferencesStore.FILE_NAME).writeText(
+            """{"agentKeyRow":["esc","^C","^I","paste","return"],"shellKeyRow":["esc","^I","up","down","^Z","^L"]}""",
+        )
+        val loaded = PreferencesStore(dir, defaultDeviceName = "Pixel 9").current
+        assertEquals(listOf("esc", "^C", "tab", "paste", "return"), loaded.agentKeyRow)
+        assertEquals(listOf("esc", "tab", "up", "down", "^Z", "^L"), loaded.shellKeyRow)
+    }
+
+    @Test
+    fun pixelAvatarMatchesDesktopFnv1aHueAndMirroring() {
+        assertEquals(AvatarHue.Accent, PixelAvatarSpec.hueForSeed("coder"))
+        assertEquals(AvatarHue.Fixed(1), PixelAvatarSpec.hueForSeed("reviewer"))
+        assertEquals(AvatarHue.Warning, PixelAvatarSpec.hueForSeed("human"))
+
+        val cells = PixelAvatarSpec.cellsForSeed("coder")
+        assertEquals(25, cells.size)
+        for (row in 0 until 5) {
+            assertEquals(cells[row * 5], cells[row * 5 + 4])
+            assertEquals(cells[row * 5 + 1], cells[row * 5 + 3])
+        }
+        assertTrue(cells.any { it })
+    }
+}

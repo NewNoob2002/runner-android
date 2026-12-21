@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Keep -v26 on mipmap-anydpi-v26 so adaptive XML beats AAPT2's implicit -v4 density PNG fallbacks. -->
+    <issue id="ObsoleteSdkInt">
+        <ignore path="**/res/mipmap-anydpi-v26" />
+    </issue>
+    <!-- Legacy ic_launcher.png fallbacks are intentionally full-bleed opaque squares matching the adaptive artwork. -->
+    <issue id="IconLauncherShape">
+        <ignore path="**/res/mipmap-*/ic_launcher.png" />
+    </issue>
+</lint>

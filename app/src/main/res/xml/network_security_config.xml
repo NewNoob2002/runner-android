@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Direct LAN and Tailscale routes carry end-to-end CPace/Noise encryption inside ws:// over arbitrary local IPs. -->
+    <base-config cleartextTrafficPermitted="true" />
+    <!-- Keep the hosted Relay/Hub origin strictly TLS-bound. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">runner.yeelinks.com.cn</domain>
+    </domain-config>
+</network-security-config>

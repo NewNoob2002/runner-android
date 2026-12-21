@@ -1,0 +1,16 @@
+<!-- Cursor mark from cursor.com/favicon.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="28"
+    android:viewportHeight="28">
+    <group
+        android:translateX="-2"
+        android:translateY="-2"
+        android:scaleX="0.0625"
+        android:scaleY="0.0625">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="m 415.035 156.35 l -151.503 -87.4695 c -4.865 -2.8094 -10.868 -2.8094 -15.733 0 l -151.4969 87.4695 c -4.0897 2.362 -6.6146 6.729 -6.6146 11.459 v 176.383 c 0 4.73 2.5249 9.097 6.6146 11.458 l 151.5039 87.47 c 4.865 2.809 10.868 2.809 15.733 0 l 151.504 -87.47 c 4.089 -2.361 6.614 -6.728 6.614 -11.458 v -176.383 c 0 -4.73 -2.525 -9.097 -6.614 -11.459 z m -9.516 18.528 l -146.255 253.32 c -0.988 1.707 -3.599 1.01 -3.599 -0.967 v -165.872 c 0 -3.314 -1.771 -6.379 -4.644 -8.044 l -143.645 -82.932 c -1.707 -0.988 -1.01 -3.599 0.968 -3.599 h 292.509 c 4.154 0 6.75 4.503 4.673 8.101 h -0.007 z" />
+    </group>
+</vector>
