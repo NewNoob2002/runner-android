@@ -10,6 +10,7 @@ import com.wycstudios.runner.android.terminal.view.linkAt
 import com.wycstudios.runner.android.terminal.view.selectedText
 import com.wycstudios.runner.android.terminal.view.visibleTerminalRows
 import com.wycstudios.runner.android.ui.terminal.encodeKeyBarToken
+import com.wycstudios.runner.android.ui.terminal.terminalMoreKeys
 import com.wycstudios.runner.android.ui.theme.RunnerThemes
 import org.junit.Assert.*
 import org.junit.Test
@@ -42,6 +43,15 @@ class TerminalEngineTest {
         assertEquals("\u001b[200~你好\nworld\u001b[201~", vt.paste("你好\nworld").decodeToString())
         vt.write("\u001b[?1;2004l")
         assertFalse(vt.mode(2004))
+    }
+
+    @Test
+    fun moreKeysMatchAgentAndShellNavigationOrder() = TerminalEngine().use { vt ->
+        val navigation = listOf("\u001b[Z", "\u001b[D", "\u001b[A", "\u001b[B", "\u001b[C")
+        fun encoded(shell: Boolean) = terminalMoreKeys(shell).map { encodeKeyBarToken(vt, it).decodeToString() }
+
+        assertEquals(listOf("/", "@") + navigation, encoded(shell = false))
+        assertEquals(listOf("\u0012", "~") + navigation, encoded(shell = true))
     }
 
     @Test

@@ -431,7 +431,7 @@ internal fun TerminalPaneBody(
                 enabled = enabled,
                 docked = keyboard,
                 mods = modifiers,
-                onToggle = { modifiers = modifiers xor it },
+                moreKeys = if (presentation.status == Status.NeedsYou) null else terminalMoreKeys(shell),
                 onKey = ::press,
                 onDraft = { modifiers = 0; opened = true; draft = true },
                 onKeyboard = { view.keyboard(!keyboard) },

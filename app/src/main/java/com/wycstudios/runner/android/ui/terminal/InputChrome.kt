@@ -3,11 +3,13 @@ package com.wycstudios.runner.android.ui.terminal
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,17 +23,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.wycstudios.runner.android.stores.AppPreferences
 import com.wycstudios.runner.android.terminal.ALT
 import com.wycstudios.runner.android.terminal.CTRL
 import com.wycstudios.runner.android.ui.components.RunnerIcons
 import com.wycstudios.runner.android.ui.theme.RunnerThemeTokens
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun DraftPanel(
@@ -104,20 +112,31 @@ private val KEY_BAR_ICONS: Map<String, KeyIconSpec> = mapOf(
     "right" to KeyIconSpec(RunnerIcons.ArrowRight, "Right"),
 )
 
-private val MORE_MENU_TOKENS: List<String> =
-    AppPreferences.ALL_KEY_BAR_TOKENS.filterNot { it == "ctrl" || it == "alt" }
+private val AGENT_MORE_KEYS = listOf("/", "@", "shiftTab", "left", "up", "down", "right")
+private val SHELL_MORE_KEYS = listOf("^R", "~", "shiftTab", "left", "up", "down", "right")
 
-private fun keyBarMenuLabel(token: String): String = when (token) {
-    "esc" -> "Esc"
-    "tab" -> "Tab"
-    "shiftTab" -> "Shift+Tab"
-    "return" -> "Return"
-    "paste" -> "Paste"
-    "up" -> "Up"
-    "down" -> "Down"
-    "left" -> "Left"
-    "right" -> "Right"
-    else -> token
+internal fun terminalMoreKeys(shell: Boolean) = if (shell) SHELL_MORE_KEYS else AGENT_MORE_KEYS
+
+@Composable
+private fun Modifier.repeatingArrow(token: String, onKey: (String) -> Unit): Modifier {
+    val send by rememberUpdatedState(onKey)
+    return semantics { onClick { send(token); true } }
+        .pointerInput(token) {
+            detectTapGestures(onPress = {
+                send(token)
+                coroutineScope {
+                    val repeat = launch {
+                        delay(450)
+                        while (true) {
+                            send(token)
+                            delay(70)
+                        }
+                    }
+                    tryAwaitRelease()
+                    repeat.cancel()
+                }
+            })
+        }
 }
 
 @Composable
@@ -126,14 +145,16 @@ internal fun KeyBar(
     enabled: Boolean,
     docked: Boolean,
     mods: Int,
-    onToggle: (Int) -> Unit,
+    moreKeys: List<String>?,
     onKey: (String) -> Unit,
     onDraft: () -> Unit,
     onKeyboard: () -> Unit,
 ) {
     val colors = RunnerThemeTokens.colors
     val shape = if (docked) RectangleShape else CircleShape
-    var more by remember { mutableStateOf(false) }
+    var more by remember(moreKeys, enabled) { mutableStateOf(false) }
+    LaunchedEffect(docked) { if (!docked) more = false }
+    val visibleKeys = if (more && moreKeys != null) moreKeys else keys
     val keyTextStyle = remember {
         TextStyle(
             fontSize = 14.sp,
@@ -142,18 +163,6 @@ internal fun KeyBar(
             platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
     }
-    val modBadgeStyle = remember {
-        TextStyle(
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            lineHeight = 16.sp,
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
-        )
-    }
-    val hiddenMods = mods and
-        (if ("ctrl" in keys) CTRL.inv() else -1) and
-        (if ("alt" in keys) ALT.inv() else -1)
-
     Row(
         Modifier
             .fillMaxWidth()
@@ -177,13 +186,12 @@ internal fun KeyBar(
         }
         BoxWithConstraints(Modifier.weight(1f)) {
             Row(
-                Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .widthIn(min = maxWidth),
+                if (more) Modifier.fillMaxWidth()
+                else Modifier.horizontalScroll(rememberScrollState()).widthIn(min = maxWidth),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                keys.forEach { token ->
+                visibleKeys.forEach { token ->
                     val modifierFlag = when (token) {
                         "ctrl" -> CTRL
                         "alt" -> ALT
@@ -191,16 +199,18 @@ internal fun KeyBar(
                     }
                     val armed = modifierFlag != 0 && (mods and modifierFlag) != 0
                     val iconSpec = KEY_BAR_ICONS[token]
+                    val keySize = if (more) Modifier.weight(1f) else Modifier.defaultMinSize(minWidth = 36.dp)
+                    val repeat = more && enabled && token in listOf("left", "up", "down", "right")
                     Box(
-                        modifier = Modifier
+                        modifier = keySize
                             .height(38.dp)
-                            .defaultMinSize(minWidth = 36.dp)
                             .clip(RoundedCornerShape(19.dp))
                             .background(if (armed) colors.accentTint else Color.Transparent)
-                            .clickable(enabled = enabled) {
-                                if (modifierFlag != 0) onToggle(modifierFlag) else onKey(token)
-                            }
-                            .padding(horizontal = 6.dp),
+                            .then(
+                                if (repeat) Modifier.repeatingArrow(token, onKey)
+                                else Modifier.clickable(enabled = enabled) { onKey(token) }
+                            )
+                            .padding(horizontal = if (more) 0.dp else 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (iconSpec != null) {
@@ -218,51 +228,22 @@ internal fun KeyBar(
                 }
             }
         }
-        Box {
+        if (moreKeys != null) {
             Box(
                 modifier = Modifier
+                    .padding(end = 6.dp)
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(if (hiddenMods == 0) Color.Transparent else colors.accentTint)
-                    .clickable(enabled = enabled) { more = true },
+                    .background(if (more) colors.accentTint else Color.Transparent)
+                    .toggleable(value = more, enabled = enabled, role = Role.Button) { more = it },
                 contentAlignment = Alignment.Center,
             ) {
-                if (hiddenMods == 0) {
-                    Icon(RunnerIcons.MoreHoriz, "More keys", Modifier.size(18.dp), tint = colors.fg)
-                } else {
-                    Text(
-                        text = when (hiddenMods) {
-                            CTRL -> "Ctrl"
-                            ALT -> "Alt"
-                            else -> "^⌥"
-                        },
-                        color = colors.accent,
-                        style = modBadgeStyle,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-            DropdownMenu(expanded = more, onDismissRequest = { more = false }, containerColor = colors.panel) {
-                for ((name, flag) in listOf("Ctrl" to CTRL, "Alt" to ALT)) {
-                    DropdownMenuItem(
-                        text = { Text(name, color = colors.fg) },
-                        trailingIcon = {
-                            if (mods and flag != 0) Icon(RunnerIcons.Check, "Active", Modifier.size(16.dp), tint = colors.accent)
-                        },
-                        onClick = { onToggle(flag); more = false },
-                    )
-                }
-                for (token in MORE_MENU_TOKENS - keys.toSet()) {
-                    val iconSpec = KEY_BAR_ICONS[token]
-                    DropdownMenuItem(
-                        text = { Text(keyBarMenuLabel(token), color = colors.fg) },
-                        leadingIcon = iconSpec?.let { spec ->
-                            { Icon(spec.icon, null, Modifier.size(16.dp), tint = colors.fg2) }
-                        },
-                        onClick = { onKey(token); more = false },
-                    )
-                }
+                Icon(
+                    RunnerIcons.MoreHoriz,
+                    "More keys",
+                    Modifier.size(18.dp),
+                    tint = if (more) colors.accent else colors.fg,
+                )
             }
         }
         IconButton(
