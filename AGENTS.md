@@ -53,6 +53,8 @@ List the changed behaviors and the checks that exercise them, including direct r
 
 Require live QA for visible UI and behavior a user can exercise in the app, including changes to state ownership across Activity recreation. Run the affected cases on the appropriate phone and foldable AVDs with `make emu`. Connect to the dev Runner for real host behavior. Test IME, gestures, and terminal input when those paths change. Only the maintainer runs physical-device checks. A docs-only or build-only change can be verified without live QA.
 
+For macOS QA with built-in computer use, start the Android Emulator through a [disposable macOS app bundle](docs/tests/README.md#built-in-computer-use-on-macos). The standalone QEMU window can be invisible to the app picker. Select the bundle by ID and verify a harmless tap before starting the test.
+
 Follow the [QA procedure](docs/tests/README.md) for the shared desktop lock, candidate identity, isolation, and evidence. A feature passes when every required check passes. Record blocked and skipped checks separately and preserve failures across retries.
 
 ## Issues and execution mode
@@ -106,7 +108,7 @@ Keep the whole crew in that worktree. Use Runner messages for handoffs. A linked
 
 1. The coder owns implementation and automated checks, then hands the candidate to the reviewer. Identify the branch, revision, and any uncommitted changes, including new files.
 2. The reviewer inspects that candidate, reports concrete findings, and names required live checks or explains why none apply. Only the coder makes fixes.
-3. After clean review, QA verifies the same candidate using the [shared QA procedure](docs/tests/README.md#shared-dev-runner) and returns evidence and gaps. QA asks the operator for the dev Runner; the operator owns the desktop lock and app lifecycle.
+3. After clean review, QA verifies the same candidate using the [QA procedure](docs/tests/README.md), including the [macOS emulator setup](docs/tests/README.md#built-in-computer-use-on-macos) for built-in computer use, and returns evidence and gaps. If the check requires the dev Runner, QA asks the operator to provide it. The operator owns the desktop lock and app lifecycle.
 4. Return failures to the coder, repeat affected review and checks, and report unresolved gaps. Keep implementation, spec, brief, and test evidence together when committing is authorized.
 
 ## Release documentation

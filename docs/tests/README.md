@@ -11,6 +11,48 @@ Start with [Test Scope](../../AGENTS.md#test-scope). Name each changed behavior,
 
 Only the maintainer runs `make device` on a physical phone or foldable. Record physical-device observations separately from emulator evidence. Missing prerequisites block a required case. Installing SDK components, NDKs or system images requires approval.
 
+## Built-in computer use on macOS
+
+Launch the Android Emulator through a disposable `.app` before selecting it in built-in computer use. A standalone QEMU window can be visible on the desktop but absent from the app picker. Opening the bundle through LaunchServices gives the window a selectable app ID.
+
+On Apple silicon, set `avd_home` to the directory containing the QA AVD's `.ini` file, `avd` to its name and `port` to a free even console port. If the same QA AVD is already running, stop that instance first. Run the following in a shell with those variables set. The installed SDK stays untouched.
+
+```sh
+sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+emu="$sdk/emulator"
+libs="$emu/lib64"
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+work=$(mktemp -d /tmp/runner-emu.XXXXXXXX)
+bundle="$work/Runner QA Emulator.app"
+bundle_id="com.wycstudios.runner.qa.emulator-${work##*.}"
+exe=qemu-system-aarch64
+mkdir -p "$bundle/Contents/MacOS"
+cp "$emu/qemu/darwin-aarch64/$exe" "$bundle/Contents/MacOS/$exe"
+cmp "$emu/qemu/darwin-aarch64/$exe" "$bundle/Contents/MacOS/$exe"
+plist="$bundle/Contents/Info.plist"
+plutil -create xml1 "$plist"
+plutil -insert CFBundleIdentifier -string "$bundle_id" "$plist"
+plutil -insert CFBundleExecutable -string "$exe" "$plist"
+plutil -insert CFBundleName -string "Runner QA Emulator" "$plist"
+plutil -insert CFBundlePackageType -string APPL "$plist"
+plutil -insert CFBundleVersion -string 1 "$plist"
+"$lsregister" -f "$bundle"
+echo "$bundle_id"
+open -n -a "$bundle" \
+  --env "ANDROID_HOME=$sdk" \
+  --env "ANDROID_AVD_HOME=$avd_home" \
+  --env "ANDROID_EMULATOR_LAUNCHER_DIR=$emu" \
+  --env "DYLD_LIBRARY_PATH=$libs/qt/lib:$libs/vulkan:$libs/gles_angle:$libs" \
+  --env "QT_QPA_PLATFORM_PLUGIN_PATH=$libs/qt/plugins" \
+  --env "QT_OPENGL=software" \
+  --env "QT_AUTO_SCREEN_SCALE_FACTOR=none" \
+  --env "QT_SCALE_FACTOR=none" \
+  --env "QT_SCREEN_SCALE_FACTORS=none" \
+  --args -avd "$avd" -port "$port" -no-snapshot-save -no-audio
+```
+
+Once Android boots, install the reviewed APK with `make emu DEVICE="emulator-$port"`. Select the printed bundle ID in built-in computer use. Confirm a harmless tap changes the visible screen, then return to the starting screen. Take a fresh screenshot after any window resize. At teardown stop only the QA emulator with `"$sdk/platform-tools/adb" -s "emulator-$port" emu kill` and unregister the bundle with `"$lsregister" -u "$bundle"`.
+
 ## Shared dev Runner
 
 Desktop and mobile QA share the same development app and screen. Android QA asks the mission operator for the dev Runner and waits for confirmation, even when the computer appears online. Only the operator manages the shared desktop lock and the dev app for Android QA. Use the existing [desktop lock](https://github.com/yicheng47/runner/blob/main/script/qa-lock) from the local desktop checkout.

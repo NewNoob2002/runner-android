@@ -21,7 +21,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.atomic.AtomicLong
 
 sealed class AccountState {
@@ -70,8 +73,12 @@ class AccountStore(
     private val service: AccountService,
     private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
+    private class BrowserVisit(val expiresAtMs: Long, var canReturn: Boolean)
+
     private val stateLock = Any()
     private val generation = AtomicLong(0L)
+    private val pollMutex = Mutex()
+    private var browserVisit: BrowserVisit? = null
     private val pollWakeSignal = Channel<Unit>(Channel.CONFLATED)
     private var activeCredential: AccountCredential? = null
     private val _state: MutableStateFlow<AccountState>
@@ -128,6 +135,7 @@ class AccountStore(
             return Result.failure(err)
         }
         val startGen = synchronized(stateLock) {
+            browserVisit = null
             activeCredential = null
             generation.incrementAndGet()
         }
@@ -223,8 +231,28 @@ class AccountStore(
         return Result.success(poll.state)
     }
 
-    fun wakeEnrollmentPoll() {
-        if (_state.value is AccountState.Enrolling) {
+    internal fun beginBrowserVisit(enrolling: AccountState.Enrolling): String? = synchronized(stateLock) {
+        if (_state.value !== enrolling || clockMs() >= enrolling.expiresAtMs) return null
+        val complete = enrolling.verificationUriComplete
+        val url = complete.toHttpUrlOrNull()
+        browserVisit = BrowserVisit(enrolling.expiresAtMs, canReturn = url != null)
+        if (url == null) return complete.ifBlank { enrolling.verificationUri }
+        url.newBuilder().setQueryParameter("app", "runner-android").build().toString()
+    }
+
+    internal fun claimBrowserReturn(): Boolean = synchronized(stateLock) {
+        val visit = browserVisit ?: return false
+        // A background poll can finish before the browser hands control back.
+        if (!visit.canReturn || _state.value is AccountState.SignedOut || clockMs() >= visit.expiresAtMs) return false
+        visit.canReturn = false
+        true
+    }
+
+    internal fun onActivityResumed(wasStopped: Boolean) = synchronized(stateLock) {
+        // Both a manual close and a claimed callback wake the same poll, once Runner is foreground.
+        val fromBrowser = browserVisit != null
+        browserVisit = null
+        if ((fromBrowser || wasStopped) && _state.value is AccountState.Enrolling) {
             pollWakeSignal.trySend(Unit)
         }
     }
@@ -232,23 +260,27 @@ class AccountStore(
     suspend fun pollUntilFinished(): Result<EnrollmentState> {
         val initial = _state.value as? AccountState.Enrolling
             ?: return Result.failure(IllegalStateException("No enrollment in progress."))
+        return pollMutex.withLock { pollUntilFinished(initial) }
+    }
+
+    private suspend fun pollUntilFinished(initial: AccountState.Enrolling): Result<EnrollmentState> {
         val baseIntervalSeconds = initial.intervalSeconds.coerceAtLeast(1).toLong()
         var currentIntervalSeconds = baseIntervalSeconds
 
         while (true) {
-            while (pollWakeSignal.tryReceive().isSuccess) Unit
-            val enrolling = _state.value as? AccountState.Enrolling
-                ?: return Result.failure(CancellationException("Enrollment was cancelled or superseded."))
-            if (enrolling.origin != initial.origin || enrolling.deviceCode.value != initial.deviceCode.value) {
+            if (_state.value !== initial) {
                 return Result.failure(CancellationException("Enrollment was cancelled or superseded."))
             }
+            pollWakeSignal.tryReceive()
 
+            val startedAtMs = clockMs()
             val attempt = pollOnce()
             if (attempt.isSuccess) {
                 val state = attempt.getOrThrow()
                 if (state != EnrollmentState.Pending) return Result.success(state)
                 currentIntervalSeconds = baseIntervalSeconds
-                waitForNextPoll(enrolling.expiresAtMs, currentIntervalSeconds * 1_000L)
+                val intervalMs = baseIntervalSeconds * 1_000L
+                waitForNextPoll(initial, intervalMs, earliestMs = startedAtMs + intervalMs)
                 continue
             }
 
@@ -268,16 +300,12 @@ class AccountStore(
                             currentIntervalSeconds + RESOURCE_EXHAUSTED_STEP_SECONDS,
                             err.retryAfterSeconds ?: 0L,
                         )
-                        if (clockMs() < enrolling.expiresAtMs) {
-                            waitForNextPoll(enrolling.expiresAtMs, currentIntervalSeconds * 1_000L)
-                        }
+                        waitForNextPoll(initial, currentIntervalSeconds * 1_000L)
                         continue
                     }
                     else -> {
                         currentIntervalSeconds = minOf(MAX_POLL_BACKOFF_SECONDS, currentIntervalSeconds * 2L)
-                        if (clockMs() < enrolling.expiresAtMs) {
-                            waitForNextPoll(enrolling.expiresAtMs, currentIntervalSeconds * 1_000L)
-                        }
+                        waitForNextPoll(initial, currentIntervalSeconds * 1_000L)
                         continue
                     }
                 }
@@ -286,17 +314,22 @@ class AccountStore(
         }
     }
 
-    private suspend fun waitForNextPoll(expiresAtMs: Long, delayMs: Long) {
-        val remainingMs = (expiresAtMs - clockMs()).coerceAtLeast(0L)
-        val boundedMs = minOf(delayMs, remainingMs)
-        if (boundedMs <= 0L) return
-        withTimeoutOrNull(boundedMs) {
-            pollWakeSignal.receive()
+    private suspend fun waitForNextPoll(
+        enrolling: AccountState.Enrolling,
+        delayMs: Long,
+        earliestMs: Long = 0L,
+    ) {
+        var remainingMs = minOf(delayMs, enrolling.expiresAtMs - clockMs())
+        while (remainingMs > 0 && _state.value === enrolling) {
+            withTimeoutOrNull(remainingMs) { pollWakeSignal.receive() } ?: return
+            // Wake through backoff, but don't turn a recent Pending into a rate-limited double poll.
+            remainingMs = minOf(earliestMs, enrolling.expiresAtMs) - clockMs()
         }
     }
 
     fun cancelEnrollment() = synchronized(stateLock) {
         if (_state.value is AccountState.Enrolling) {
+            browserVisit = null
             generation.incrementAndGet()
             _state.value = AccountState.SignedOut()
             pollWakeSignal.trySend(Unit)
@@ -398,6 +431,7 @@ class AccountStore(
      */
     suspend fun signOut(): Result<Unit> {
         synchronized(stateLock) {
+            browserVisit = null
             val saved = try {
                 activeCredential ?: secretStore.getAccountCredential()
             } catch (err: SecretStoreException) {

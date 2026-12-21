@@ -5,7 +5,7 @@ Write `docs/impls/briefs/<issue>-<slug>.md` in the authorized branch worktree be
 1. **Starting point** — Issue or PR, branch, absolute worktree and base revision.
 2. **Outcome** — Reproduction or current behavior, desired behavior, acceptance criteria and exclusions.
 3. **Read first** — Relevant source files, spec and any approved Pencil node IDs. The crew reads the design through Pencil.
-4. **Checks** — Connect each check to changed behavior. Include the Android commands, AVDs, routes and evidence path that apply. For live host QA specify that QA waits for the operator to [provide the dev Runner](../../tests/README.md#shared-dev-runner).
+4. **Checks** — Connect each check to changed behavior. Include the Android commands, AVDs, routes and evidence path that apply. For built-in computer use on macOS, include the [emulator app bundle setup](../../tests/README.md#built-in-computer-use-on-macos) in the QA handoff. For live host QA specify that QA waits for the operator to [provide the dev Runner](../../tests/README.md#shared-dev-runner).
 5. **Handoffs** — Name the approved crew and who implements, reviews and tests. Pass the exact candidate identity and outstanding gaps through Runner messages.
 6. **Authorization** — State what the maintainer authorized, including any Git actions and where to stop. Follow [Crew Missions](../../../AGENTS.md#crew-missions).
 

@@ -381,6 +381,7 @@ class AppRouter(
     fun onHubSignInCompleted(): Boolean {
         var leftFirstLaunch = false
         _state.update { cur ->
+            if (cur.current != Destination.HubSignIn) return@update cur
             val stack = cur.backStack
             val prev = if (stack.size >= 2) stack[stack.size - 2] else null
             when {

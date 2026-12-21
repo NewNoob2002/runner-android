@@ -46,6 +46,24 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".HubReturnActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="hub"
+                    android:path="/sign-in"
+                    android:scheme="runner" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".services.keepalive.ConnectionForegroundService"
             android:exported="false"
