@@ -1,6 +1,6 @@
 # Runner Android — Architecture
 
-> Architecture agreed on 2026-12-19. This document describes the target design; the current app is a Compose placeholder. See [product direction](../product/vision.md) and [roadmap](../roadmap.md) for scope and delivery order.
+> Runner Android v0.1.0 ships the Compact app. See [product direction](../product/vision.md) and [roadmap](../roadmap.md) for scope and delivery order.
 
 ## 1. Native Android
 
@@ -40,7 +40,8 @@ A paired computer keeps one identity across routes: LAN, Tailscale, and Relay ar
 
 No hosted-service network call runs unless the user explicitly signs in (or starts with a saved credential). Direct LAN pairing is also the cleanest first live integration test because it runs without Hub enrollment.
 
-- **Optional Hub sign-in:** Connect-JSON device-code enrollment (`HostEnrollmentService/StartEnrollment` with `kind = ENROLLMENT_KIND_CLIENT`, `client.platform = "android"` once upstream P1 lands), approved in Chrome Custom Tabs. Sign-out queues the credential in `pendingSignOuts` before local deletion so revocation retries safely while preserving paired direct computers.
+- **Optional Hub sign-in** uses `HostEnrollmentService/StartEnrollment` with `kind = ENROLLMENT_KIND_CLIENT` and `client.platform = "android"`. Runner adds `app=runner-android` to the verification URL opened in a Custom Tab. The fixed `runner://hub/sign-in` callback wakes polling for the pending enrollment. Only Hub's poll result establishes sign-in. Returning manually also resumes polling. Sign-out queues the credential in `pendingSignOuts` before local deletion so revocation retries preserve direct pairings.
+- **Route latency** measures a ping round trip with a monotonic clock from the time the client sends the ping. Connection setup and authentication time are excluded.
 - **Computer identity:** 20-hex-character public-key fingerprint — first 10 bytes of `SHA-256(raw_public_key)` formatted as five space-separated 4-char lowercase hex groups (`00 01 … 1f` → `630d cd29 66c4 3366 9112`).
 - **Three encrypted routes:**
   - **LAN (`DirectRoute`):** `ws://<host>:<port>/runner/v1/channel` (default port `41920`).
@@ -60,13 +61,14 @@ Encryption matches `runner-core` byte for byte:
 
 Inside channel records, messages are UTF-8 JSON with padded base64 terminal bytes. Android sends `hello` with `versions: [1]`, `client: "android"`, and `build: "<versionName>"` (desktop phone classification is pending P2).
 
-The [fixture importer](../../scripts/copy-companion-fixtures.py) currently pins desktop commit `85257749` (covering the original seven frame kinds). [Current desktop](https://github.com/yicheng47/runner/blob/f8c25e8a2e59109032579942485b352315ea1ee6/crates/runner-core/src/companion/channel/mod.rs) adds `PairLink` (`0x08`), `closing` notices, `"terminalResume"`, and newer optional snapshot/resize fields. Before M1, refresh the fixture pin and supported message list together, test Android's own `hello` separately, cover unknown fields/enums/panes/feed kinds/pushes, and verify `PairLink` interoperability against a live host.
+The [fixture importer](../../scripts/copy-companion-fixtures.py) pins [desktop revision `67d820c1`](https://github.com/yicheng47/runner/commit/67d820c1bef6c3601d9a6d55a2fe20f5a303ba9a). Refresh the fixture pin and supported message list together. Keep coverage for `PairLink`, closing notices, terminal resume and unknown fields and enums.
 
 ## 6. Android lifecycle, input, and continuity
 
 - **Activity recreation:** `MainActivity` declares `android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"`, and all connection/terminal state lives above the Activity so configuration changes or recreation never drop sockets, scrollback, or compose drafts.
 - **Debounced terminal resize:** `TerminalSession` debounces `viewport` resize requests (~200 ms) so hinge animations and soft-keyboard transitions send one settled grid instead of intermediate sizes.
 - **Terminal input:** Opens keyboard down in **Live** mode via a hidden IME-safe input proxy; **Draft** mode opens a multiline panel above the soft keyboard for CJK IMEs, dictation, and multi-line prompts (`Pastes as one block, then Return`). Renderer query replies are dropped so the host remains the sole responder to terminal queries.
+- **More keys** replaces the customized terminal key row in place. Agents start with `/` and `@`, shells with Ctrl+R and `~`. Both continue with Shift+Tab, Left, Up, Down and Right. Holding an arrow repeats it. Tap More again to restore the customized row. A pending answer keeps its dedicated controls.
 - **Background keep-alive:** Opt-in `ConnectionForegroundService` keeps the open host channel warm across app switches, reacts to `ConnectivityManager` network handoffs, and posts local Android notifications when an agent needs input or a mission completes.
 
 ## 7. Native libraries
@@ -80,6 +82,10 @@ Implement the companion wire types and channel state machine in Kotlin using est
 Use Ghostty VT (`libghostty-vt`, MIT, `arm64-v8a` + `x86_64`, 16 KB ELF page-aligned) for VT parsing and terminal state, paired with a native Android rendering surface. The parser interprets output bytes and updates the grid; the renderer draws cells, glyphs, backgrounds, attributes, and the cursor; `TerminalSession` owns attachment, replay, backpressure receipts, and unsent drafts independently of the surface.
 
 [The Android renderer](../tech/libghostty-vt.md) reads Ghostty render state through JNI and records dirty rows into hardware-accelerated Canvas display lists. HostStore delivers frames in transport order and acknowledges each after the parser returns. The View measures the desired grid, while only host snapshots and resize notifications change VT dimensions.
+
+### APK distribution
+
+The release APK packages only `arm64-v8a` and `x86_64`. The tag workflow derives the version from `vX.Y.Z`, runs tests and verifies 16 KB alignment. Configure the signing key for public builds. Verify the published APK certificate and checksum before recommending installation.
 
 ## 8. Repository boundaries
 

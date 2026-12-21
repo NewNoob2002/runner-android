@@ -66,6 +66,14 @@ Desktop and mobile QA share the same development app and screen. Android QA asks
 
 Live Hub sign-in and enrollment checks always run against the real hosted Hub (`https://runner.yeelinks.com.cn`, never a local stub or reversed test server), following Runner's [browser approval procedure](https://github.com/yicheng47/runner/blob/main/docs/tests/full-smoke-test.md#browser-approval-for-remote-access-tests). QA approves emulator enrollment codes itself directly in desktop Chrome's already-signed-in test account without asking the maintainer to approve manually, and never switches to a personal account. Prefer Chrome's Hub approval/Add dialog (or paste/set the complete verified Hub URL rather than typing key-by-key, so codes are never submitted to a search engine), verify the enrollment code matches before approving, sign out of disposable enrollments during teardown, and redact enrollment codes, credentials and account details from committed docs and screenshots.
 
+For same-phone return, use the official package with keep-alive off. Open the verification link from Runner, sign in and approve on that phone. Check for one return and one completed sign-in. Repeat with automatic opening blocked, then tap **Return to Runner**. Test denial and manual return separately. Record desktop approval separately because it cannot exercise Android's automatic return.
+
+## Compact terminal and lifecycle regressions
+
+- Check cold launch in both system appearances. The launch cover should fade into the app and Sessions should show a skeleton only while awaiting its first snapshot. Refreshing an existing list should preserve its content.
+- Open an agent and a shell. In floating and docked layouts, tap **…**, verify the correct extra keys, hold and release each arrow, then restore the customized row. Confirm that **…** and the keyboard button respond independently. Check Shift+Tab and Ctrl+R against a live terminal.
+- Compare displayed route latency with ping round trips after connecting. Lock and unlock the device, verify session recovery and check that an explicit disconnect stays disconnected. Test terminal control transfer, drafts, mission replies and notification navigation with an owned host.
+
 ## Evidence
 
 Keep plans in `docs/tests/<issue>-<slug>.md` when needed. For a feature or bug append each attempt to `docs/tests/runs/<issue>-<slug>-<device>.md`. Reserve `runs/YYYY-MM-DD-<device>.md` for broader smoke or release runs. Keep a run separate from the reusable checks.

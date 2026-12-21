@@ -1,10 +1,16 @@
 # Runner Android roadmap
 
-Updated 2026-12-19. During the MVP this document sets the build order and tracks upstream prerequisites and foundation decisions. Features and bugs are tracked as GitHub issues via the `feature` and `bug` skills; detailed specs are written in [`features/`](features/README.md) when development starts.
+Updated 2026-12-21. During the MVP this document sets the build order and tracks upstream prerequisites and foundation decisions. Features and bugs are tracked as GitHub issues via the `feature` and `bug` skills; detailed specs are written in [`features/`](features/README.md) when development starts.
 
 Runner desktop (`yicheng47/runner`, public MIT) owns `runnerd`, direct listener, pairing, encryption, and companion protocol v1. The optional hosted relay service owns account enrollment, the host directory, and cloud relay fallback. This repository (`yicheng47/runner-android`, public AGPLv3) owns the native Kotlin + Jetpack Compose Android client, shipping single-pane Compact phones and foldable cover screens first, followed by unfolded foldable/tablet split layouts.
 
 **Native Android is a project requirement.** Kotlin and Jetpack Compose own the application (no cross-platform app framework), Kotlin owns the companion protocol and encrypted channel, and Ghostty VT drives terminal state with a native Android rendering surface. See [architecture](arch/arch.md) for the agreed boundaries.
+
+## Release status
+
+[Runner Android v0.1.0](https://github.com/yicheng47/runner-android/releases/tag/v0.1.0) is the first signed GitHub release. It includes the Compact single-pane client, direct and Hub routes, live terminals, Mission Feed, opt-in keep-alive and local notifications. The APK requires Android 12 or later and supports `arm64-v8a` and `x86_64`. The [Hub sign-in record](tests/runs/fix-hub-sign-in-return-emu.md) distinguishes the completed desktop approval check from the outstanding same-phone handoff.
+
+[Sending pictures](https://github.com/yicheng47/runner-android/issues/17) and the M5 unfolded layout remain follow-up work.
 
 ## Goals for v0.1 (single-pane daily driver on Android phones & foldable cover screens)
 
@@ -17,10 +23,10 @@ Runner desktop (`yicheng47/runner`, public MIT) owns `runnerd`, direct listener,
 
 | # | Dependency | Repo | Scope | Status |
 |---|---|---|---|---|
-| P1 | Allow Android client enrollment | Hosted relay service | Accept `platform = "android"` alongside `"ios"` in `HostEnrollmentService.StartEnrollment` (required only for optional Hub Relay sign-in; direct LAN/Tailscale pairing works without it). | Not started |
-| P2 | Recognize Android as a phone device | `yicheng47/runner` | Map `"ios" \| "android" => DeviceKind::Phone` in `crates/runner-core/src/remote/status.rs` (`DeviceKind::from_client`) and update unit tests. | Not started |
-| P3 | Local Android build & device toolchain | Local Mac + Android device | JDK 21, Android SDK 37, AGP 9.1.1, and Gradle wrapper verified (`make verify` builds APK, runs tests and lint). NDK/Zig added for M3 Ghostty VT. | Build ready; device ADB pending |
-| P4 | Refresh companion fixture pin | `runner-android` | Advance `scripts/copy-companion-fixtures.py` beyond `85257749` to include `PairLink` (`0x08`), `closing`, `"terminalResume"`, and newer optional v1 fields. | Open before M1 |
+| P1 | Android enrollment | Runner Hub | Android clients can enroll for relay access. Direct pairing needs no account. | Available |
+| P2 | Android device identity | `yicheng47/runner` | `DeviceKind::from_client` recognizes both Android and iOS as phones. | Implemented |
+| P3 | Android toolchain | Local Mac and Android device | Build and test with JDK 21, SDK 37, the pinned NDK and Zig. Install via ADB. | Verified on Galaxy Z Fold |
+| P4 | Companion fixtures | `runner-android` | [Importer](../scripts/copy-companion-fixtures.py) pins desktop `67d820c1` for the current protocol vectors and compatibility cases. | Updated |
 
 ## Milestones
 

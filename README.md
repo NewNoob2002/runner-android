@@ -4,11 +4,13 @@ The native open-source Android companion to [Runner](https://github.com/yicheng4
 
 ## Current state
 
-The Compact Android app supports pairing, session browsing and live terminal input for chats, mission agents and shells. The [roadmap](docs/roadmap.md) covers the remaining mission feed and unfolded foldable layouts. See [architecture](docs/arch/arch.md) for the Kotlin, Compose and native terminal boundaries.
+[Download Runner Android](https://github.com/yicheng47/runner-android/releases/latest) for Android 12 or later on a 64-bit ARM or x86 device. Each release includes a signed APK and `SHA256SUMS.txt`. A development build signed with a different key cannot be updated in place with a release APK.
+
+Pair directly over LAN or Tailscale, or sign in to Runner Hub for relay access. Browse sessions, type in live terminals, follow mission feeds and answer requests. Phones and foldable covers use a single pane. See the [roadmap](docs/roadmap.md) for unfolded layouts and [architecture](docs/arch/arch.md) for the app and terminal design.
 
 ## Setup
 
-Use JDK 21 and Android SDK platform 37 with Build Tools 36.0.0 and Platform Tools. The Makefile detects a macOS JDK and defaults to `~/Library/Android/sdk`. Set `JAVA_HOME` and `ANDROID_HOME` for other installations. The Gradle wrapper is checked in. The [native terminal build](docs/tech/libghostty-vt.md) also needs Android NDK 29.0.14206865, Zig 0.17.1 and a host C compiler. The first build downloads the pinned Ghostty source and dependencies.
+Use JDK 21 and Android SDK platform 37 with Build Tools 37.0.0 and Platform Tools. The Makefile detects a macOS JDK and defaults to `~/Library/Android/sdk`. Set `JAVA_HOME` and `ANDROID_HOME` for other installations. The Gradle wrapper is checked in. The [native terminal build](docs/tech/libghostty-vt.md) also needs Android NDK 29.0.14206865, Zig 0.17.1 and a host C compiler. The first build downloads the pinned Ghostty source and dependencies.
 
 ```sh
 make verify

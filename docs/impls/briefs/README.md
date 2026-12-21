@@ -10,3 +10,5 @@ Write `docs/impls/briefs/<issue>-<slug>.md` in the authorized branch worktree be
 6. **Authorization** — State what the maintainer authorized, including any Git actions and where to stop. Follow [Crew Missions](../../../AGENTS.md#crew-missions).
 
 Keep active briefs. At a release, retain up to three useful examples of different sizes and preserve decisions, evidence and references before pruning other completed briefs.
+
+The v0.1.0 examples cover [protocol and storage foundations](1-m1-protocol-channel-stores.md), [a native terminal feature](3-m3-terminal-engine.md) and [a cross-app sign-in fix](fix-hub-sign-in-return.md). Historical QA results remain in [test runs](../../tests/runs/).
