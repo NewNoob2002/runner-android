@@ -2,6 +2,8 @@
 
 The native open-source Android companion to [Runner](https://github.com/yicheng47/runner): see what the agents on your Runner computers are doing, follow missions, answer or message crews, and control live terminals from standard Android phones and foldables such as the Samsung Galaxy Z Fold 8.
 
+![Runner Android: Computers Connection Map, Sessions, Mission Feed, and live Ghostty VT terminal](assets/android-showcase-0.1.1.png)
+
 ## Current state
 
 [Download Runner Android](https://github.com/yicheng47/runner-android/releases/latest) for Android 12 or later on a 64-bit ARM or x86 device (or install rolling signed [Nightly](https://github.com/yicheng47/runner-android/releases/tag/nightly) builds from `main`). Each release includes a signed APK and `SHA256SUMS.txt`. Installed builds check GitHub Releases from **Settings → About** and verify `SHA256SUMS.txt` before handing off to Android's installer; a development build signed with a different key cannot be updated in place with a release APK.
