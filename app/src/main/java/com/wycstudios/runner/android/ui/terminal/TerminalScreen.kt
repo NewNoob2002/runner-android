@@ -310,6 +310,7 @@ internal fun TerminalPaneBody(
                 return
             }
         }
+        view.flushComposing()
         val bytes = encodeKeyBarToken(
             engine = controller.engine,
             token = token,

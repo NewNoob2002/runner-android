@@ -68,10 +68,12 @@ internal class TerminalView(context: Context, private val controller: TerminalCo
     private val scroller = OverScroller(context)
     private var lastY = 0
     private var remainder = 0f
+    private var activeInput: TerminalInput? = null
     var live = false
         set(value) {
             if (field == value) return
             field = value
+            if (!value) activeInput = null
             if (isAttachedToWindow && hasFocus()) context.getSystemService<InputMethodManager>()?.restartInput(this)
         }
     var canAttach = false
@@ -242,20 +244,35 @@ internal class TerminalView(context: Context, private val controller: TerminalCo
         }
     }
 
+    fun flushComposing() {
+        activeInput?.flushComposing()
+    }
+
     override fun onCheckIsTextEditor() = live
 
-    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
-        if (live) TerminalInput(this, outAttrs, onText, onKey) else null
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        if (!live) {
+            activeInput = null
+            return null
+        }
+        return TerminalInput(this, outAttrs, onText, onKey).also { activeInput = it }
+    }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (live) {
+            if (keyCode == KeyEvent.KEYCODE_DEL && activeInput?.hasComposingText == true) {
+                activeInput?.deleteSurroundingTextInCodePoints(1, 0)
+                return true
+            }
             val key = event.terminalKey()
             if (key != null) {
+                activeInput?.flushComposing()
                 onKey(key, event.terminalMods())
                 return true
             }
             val cp = event.getUnicodeChar(event.metaState and (KeyEvent.META_SHIFT_ON or KeyEvent.META_CAPS_LOCK_ON))
             if (cp >= 32) {
+                activeInput?.flushComposing()
                 onText(String(Character.toChars(cp)), event.terminalMods())
                 return true
             }
