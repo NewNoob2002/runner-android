@@ -1,6 +1,8 @@
 package com.wycstudios.runner.android.stores
 
 import com.wycstudios.runner.android.services.update.InstallLaunchResult
+import com.wycstudios.runner.android.services.update.NightlyVersion
+import com.wycstudios.runner.android.services.update.ReleaseChannel
 import com.wycstudios.runner.android.services.update.Sha256SumsParser
 import com.wycstudios.runner.android.services.update.UpdateHttpClient
 import com.wycstudios.runner.android.services.update.UpdateHttpResponse
@@ -96,6 +98,40 @@ class UpdateStoreTest {
         """.trimIndent()
     }
 
+    private fun nightlyReleaseJson(
+        vararg builds: Pair<String, String>,
+        apkSize: Long = 19_293_798L,
+    ): String {
+        val apkEntries = builds.joinToString(",\n") { (sha, stamp) ->
+            val apkName = "runner-android-nightly.$sha.$stamp.apk"
+            """
+                {
+                  "name": "$apkName",
+                  "size": $apkSize,
+                  "state": "uploaded",
+                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/$apkName"
+                }
+            """.trimIndent()
+        }
+        return """
+            {
+              "tag_name": "nightly",
+              "draft": false,
+              "prerelease": true,
+              "html_url": "https://github.com/yicheng47/runner-android/releases/tag/nightly",
+              "assets": [
+                $apkEntries,
+                {
+                  "name": "SHA256SUMS.txt",
+                  "size": 210,
+                  "state": "uploaded",
+                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt"
+                }
+              ]
+            }
+        """.trimIndent()
+    }
+
     private fun sha256Of(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256")
             .digest(bytes)
@@ -105,7 +141,11 @@ class UpdateStoreTest {
         http: FakeUpdateHttpClient,
         prefsDir: File = tempFolder.newFolder(),
         updatesDir: File = tempFolder.newFolder(),
+        channel: ReleaseChannel = ReleaseChannel.Production,
         installedVersion: String = "0.1.1",
+        installedVersionCode: Int = 1,
+        installedBuildStamp: String = "",
+        installedBuildSha: String = "",
         enabled: Boolean = true,
         clockMs: () -> Long = { 1_766_000_000_000L },
         canInstall: () -> Boolean = { true },
@@ -118,7 +158,11 @@ class UpdateStoreTest {
             updatesDir = updatesDir,
             scope = backgroundScope,
             enabled = enabled,
+            releaseChannel = channel,
             installedVersionName = installedVersion,
+            installedVersionCode = installedVersionCode,
+            installedBuildStamp = installedBuildStamp,
+            installedBuildSha = installedBuildSha,
             clockMs = clockMs,
             ioDispatcher = dispatcher,
             canRequestPackageInstallsProvider = canInstall,
@@ -623,5 +667,344 @@ class UpdateStoreTest {
         assertEquals(0, http.downloadCalls.get())
         assertEquals(0L, prefs.current.lastUpdateCheckEpochMs)
         assertNull(prefs.current.skippedUpdateVersion)
+    }
+
+    @Test
+    fun stableChannelIgnoresNightlyPrereleasePayloads() = runTest {
+        val http = FakeUpdateHttpClient().apply {
+            latestHandler = { url, _ ->
+                assertEquals(UpdateHttpClient.LATEST_RELEASE_URL, url)
+                Result.success(UpdateHttpResponse.Success(nightlyReleaseJson("def5678" to "20261222.1500")))
+            }
+        }
+        val (store, _) = newStore(http, channel = ReleaseChannel.Production, installedVersion = "0.1.0")
+        store.checkNow()?.join()
+        assertEquals(UpdateStage.UpToDate, store.state.value.stage)
+        assertFalse(store.showSettingsDot)
+        assertNull(store.settingsBadgeVersion)
+    }
+
+    @Test
+    fun nightlyUsesSixHourThrottleTagsEndpointStampOrderingAnd404Safety() = runTest {
+        val now = AtomicLong(1_766_000_000_000L)
+        val capturedUrls = mutableListOf<String>()
+        val http = FakeUpdateHttpClient().apply {
+            latestHandler = { url, _ ->
+                capturedUrls.add(url)
+                Result.success(UpdateHttpResponse.NotFound())
+            }
+        }
+        val (store, prefs) = newStore(
+            http = http,
+            channel = ReleaseChannel.Nightly,
+            installedVersion = "nightly.abc1234.20261222.1400",
+            installedVersionCode = 29_965_800,
+            installedBuildStamp = "20261222.1400",
+            installedBuildSha = "ABC1234",
+            clockMs = { now.get() },
+        )
+
+        // UI state labels match Nightly spec.
+        assertEquals("Runner Nightly (abc1234)", store.state.value.settingsAboutSubtitle)
+        assertEquals("Nightly (abc1234)", store.state.value.aboutHeroInstalledPill)
+        assertEquals("Nightly (abc1234)", store.state.value.detailsInstalledVersion)
+        assertEquals("20261222.1400 (29965800)", store.state.value.detailsBuildValue)
+        assertEquals("Nightly", store.state.value.detailsChannelValue)
+
+        // HTTP 404 (pre-merge before nightly release exists) resolves cleanly to UpToDate with timestamp.
+        store.checkNow()?.join()
+        assertEquals(listOf(UpdateHttpClient.NIGHTLY_RELEASE_URL), capturedUrls)
+        assertEquals(UpdateStage.UpToDate, store.state.value.stage)
+        assertEquals(now.get(), prefs.current.lastUpdateCheckEpochMs)
+
+        // Within 6 hours, foreground check is throttled.
+        now.addAndGet(UpdateStore.NIGHTLY_AUTO_CHECK_INTERVAL_MS - 60_000L)
+        assertNull(store.maybeCheckOnForeground())
+        assertEquals(1, http.latestCalls.get())
+
+        // After 6 hours (well before Stable's 24h), foreground check runs.
+        now.addAndGet(61_000L)
+        http.latestHandler = { url, _ ->
+            capturedUrls.add(url)
+            // Equal stamp with different SHA -> still UpToDate.
+            Result.success(UpdateHttpResponse.Success(nightlyReleaseJson("9999999" to "20261222.1400")))
+        }
+        store.maybeCheckOnForeground()?.join()
+        assertEquals(2, http.latestCalls.get())
+        assertEquals(UpdateStage.UpToDate, store.state.value.stage)
+
+        // Older stamp -> UpToDate.
+        http.latestHandler = { _, _ ->
+            Result.success(UpdateHttpResponse.Success(nightlyReleaseJson("8888888" to "20261222.1300")))
+        }
+        store.checkNow()?.join()
+        assertEquals(UpdateStage.UpToDate, store.state.value.stage)
+
+        // Strictly newer stamp among multiple retained APKs -> Available with 7-char short SHA badge.
+        http.latestHandler = { _, _ ->
+            Result.success(
+                UpdateHttpResponse.Success(
+                    nightlyReleaseJson(
+                        "111aaaa" to "20261222.1400",
+                        "def5678" to "20261222.1500",
+                    ),
+                ),
+            )
+        }
+        store.checkNow()?.join()
+        val available = store.state.value.stage as UpdateStage.Available
+        assertEquals(NightlyVersion("def5678", "20261222.1500"), available.release.nightlyVersion)
+        assertTrue(store.showSettingsDot)
+        assertEquals("def5678", store.settingsBadgeVersion)
+    }
+
+    @Test
+    fun unstampedNightlyIsSafeNoOpOnAutoAndUpToDateOnManualCheck() = runTest {
+        val prefsDir = tempFolder.newFolder("unstamped-nightly-prefs")
+        PreferencesStore(prefsDir).recordUpdateCheckResult(
+            epochMs = 1_766_000_000_000L,
+            cachedRelease = CachedUpdateRelease(
+                channel = "nightly",
+                tagName = "nightly",
+                htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/nightly",
+                apkAssetName = "runner-android-nightly.def5678.20261222.1500.apk",
+                apkDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.def5678.20261222.1500.apk",
+                apkSizeBytes = 100L,
+                checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt",
+            ),
+        )
+        val http = FakeUpdateHttpClient()
+        val (store, prefs) = newStore(
+            http = http,
+            prefsDir = prefsDir,
+            channel = ReleaseChannel.Nightly,
+            installedVersion = "0.1.0",
+            installedVersionCode = 1,
+            installedBuildStamp = "",
+            installedBuildSha = "",
+        )
+
+        assertEquals("Runner Nightly (dev)", store.state.value.settingsAboutSubtitle)
+        assertEquals("Nightly (dev)", store.state.value.aboutHeroInstalledPill)
+        assertEquals("Nightly (dev)", store.state.value.detailsInstalledVersion)
+        assertEquals("Unstamped (1)", store.state.value.detailsBuildValue)
+        assertEquals("Nightly", store.state.value.detailsChannelValue)
+        assertNull(prefs.current.cachedUpdateRelease)
+        assertEquals(UpdateStage.UpToDate, store.state.value.stage)
+
+        assertNull(store.maybeCheckOnForeground())
+        assertNull(store.checkNow())
+        assertEquals(UpdateStage.UpToDate, store.state.value.stage)
+        assertEquals(0, http.latestCalls.get())
+        assertFalse(store.showSettingsDot)
+        assertNull(store.settingsBadgeVersion)
+    }
+
+    @Test
+    fun nightlyDownloadMultiEntrySha256CancelMismatchAndSkipFlow() = runTest {
+        val prefsDir = tempFolder.newFolder("nightly-flow-prefs")
+        val updatesDir = tempFolder.newFolder("nightly-flow-updates")
+        val apkBytes = "valid-signed-nightly-apk-bytes".toByteArray(Charsets.UTF_8)
+        val validSha = sha256Of(apkBytes)
+        val olderApkName = "runner-android-nightly.abc1234.20261222.1400.apk"
+        val newerApkName = "runner-android-nightly.def5678.20261222.1500.apk"
+
+        val http = FakeUpdateHttpClient().apply {
+            latestHandler = { _, _ ->
+                Result.success(
+                    UpdateHttpResponse.Success(
+                        nightlyReleaseJson(
+                            "abc1234" to "20261222.1400",
+                            "def5678" to "20261222.1500",
+                            apkSize = apkBytes.size.toLong(),
+                        ),
+                    ),
+                )
+            }
+        }
+        val (store, prefs) = newStore(
+            http = http,
+            prefsDir = prefsDir,
+            updatesDir = updatesDir,
+            channel = ReleaseChannel.Nightly,
+            installedVersion = "nightly.abc1234.20261222.1400",
+            installedBuildStamp = "20261222.1400",
+            installedBuildSha = "abc1234",
+        )
+
+        store.checkNow()?.join()
+        assertTrue(store.state.value.stage is UpdateStage.Available)
+        assertEquals("def5678", store.settingsBadgeVersion)
+
+        // Cancel deletes .part and returns to Available.
+        val began = CompletableDeferred<Unit>()
+        val hold = CompletableDeferred<Unit>()
+        http.downloadHandler = { _, _, dest, onProgress ->
+            dest.writeBytes(apkBytes.copyOfRange(0, 8))
+            onProgress(8L, apkBytes.size.toLong())
+            began.complete(Unit)
+            hold.await()
+            Result.success(apkBytes.size.toLong())
+        }
+        val cancelJob = store.downloadUpdate()!!
+        began.await()
+        runCurrent()
+        assertEquals(1, updatesDir.listFiles()?.count { it.name.endsWith(".part") })
+        store.cancelDownload()
+        cancelJob.join()
+        assertEquals(0, updatesDir.listFiles()?.count { it.name.endsWith(".part") })
+        assertTrue(store.state.value.stage is UpdateStage.Available)
+
+        // Checksum mismatch deletes APK -> Failed.
+        http.downloadHandler = { _, _, dest, onProgress ->
+            dest.writeBytes(apkBytes)
+            onProgress(apkBytes.size.toLong(), apkBytes.size.toLong())
+            Result.success(apkBytes.size.toLong())
+        }
+        http.checksumsHandler = { _, _, _ ->
+            Result.success(
+                """
+                ${"1".repeat(64)}  $newerApkName
+                ${"2".repeat(64)}  $olderApkName
+                """.trimIndent(),
+            )
+        }
+        store.downloadUpdate()?.join()
+        val failed = store.state.value.stage as UpdateStage.Failed
+        assertEquals("Download failed · Checksum mismatch", failed.message)
+        assertFalse(File(updatesDir, newerApkName).exists())
+
+        // Multi-entry SHA256SUMS.txt verification succeeds -> ReadyToInstall.
+        http.checksumsHandler = { _, _, _ ->
+            Result.success(
+                """
+                ${"2".repeat(64)}  $olderApkName
+                $validSha  $newerApkName
+                """.trimIndent(),
+            )
+        }
+        store.retry()?.join()
+        val ready = store.state.value.stage as UpdateStage.ReadyToInstall
+        assertEquals(File(updatesDir, newerApkName), ready.apkFile)
+        assertEquals(File(updatesDir, newerApkName), store.consumeInstallRequest())
+
+        // Discard returns to Available, then Skip clears dot/badge and persists full nightly key.
+        store.discardDownloadedApk()
+        assertFalse(File(updatesDir, newerApkName).exists())
+        store.skipAvailableVersion()
+        assertEquals("nightly.def5678.20261222.1500", prefs.current.skippedUpdateVersion)
+        assertEquals("nightly", prefs.current.skippedUpdateChannel)
+        assertTrue(store.state.value.stage is UpdateStage.Skipped)
+        assertFalse(store.showSettingsDot)
+        assertNull(store.settingsBadgeVersion)
+
+        // Restart preserves Skipped state, then newer stamp re-shows dot and new short SHA badge.
+        val (restarted, _) = newStore(
+            http = http,
+            prefsDir = prefsDir,
+            updatesDir = updatesDir,
+            channel = ReleaseChannel.Nightly,
+            installedVersion = "nightly.abc1234.20261222.1400",
+            installedBuildStamp = "20261222.1400",
+            installedBuildSha = "abc1234",
+        )
+        assertTrue(restarted.state.value.stage is UpdateStage.Skipped)
+        assertFalse(restarted.showSettingsDot)
+
+        http.latestHandler = { _, _ ->
+            Result.success(UpdateHttpResponse.Success(nightlyReleaseJson("777cafe" to "20261222.1600")))
+        }
+        restarted.checkNow()?.join()
+        assertTrue(restarted.state.value.stage is UpdateStage.Available)
+        assertTrue(restarted.showSettingsDot)
+        assertEquals("777cafe", restarted.settingsBadgeVersion)
+    }
+
+    @Test
+    fun channelSwitchingInvalidatesMismatchedCacheSkipsAndCleansCrossChannelApks() = runTest {
+        val prefsDir = tempFolder.newFolder("switch-prefs")
+        val updatesDir = tempFolder.newFolder("switch-updates")
+        val http = FakeUpdateHttpClient()
+
+        // Seed Production cache, Production skip, and mixed files on disk.
+        val prefs = PreferencesStore(prefsDir, defaultDeviceName = "Pixel 9")
+        prefs.recordUpdateCheckResult(
+            epochMs = 1_766_000_000_000L,
+            cachedRelease = CachedUpdateRelease(
+                channel = "production",
+                tagName = "v0.1.2",
+                htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/v0.1.2",
+                apkAssetName = "runner-android-v0.1.2.apk",
+                apkDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/v0.1.2/runner-android-v0.1.2.apk",
+                apkSizeBytes = 100L,
+                checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/v0.1.2/SHA256SUMS.txt",
+            ),
+        )
+        prefs.setSkippedUpdateVersion("0.1.2", channel = "production")
+
+        val partFile = File(updatesDir, "runner-android-v0.1.2.apk.part").apply { writeText("part") }
+        val stableApk = File(updatesDir, "runner-android-v0.1.2.apk").apply { writeText("stable") }
+        val olderNightlyApk = File(updatesDir, "runner-android-nightly.111aaaa.20261222.1300.apk").apply { writeText("old-n") }
+        val equalNightlyApk = File(updatesDir, "runner-android-nightly.abc1234.20261222.1400.apk").apply { writeText("eq-n") }
+        val newerNightlyApk = File(updatesDir, "runner-android-nightly.def5678.20261222.1500.apk").apply { writeText("new-n") }
+
+        // Launch on Nightly: clears Stable cache & skip, deletes .part, Stable APK, and <= nightly APKs.
+        val (nightlyStore, nightlyPrefs) = newStore(
+            http = http,
+            prefsDir = prefsDir,
+            updatesDir = updatesDir,
+            channel = ReleaseChannel.Nightly,
+            installedVersion = "nightly.abc1234.20261222.1400",
+            installedBuildStamp = "20261222.1400",
+            installedBuildSha = "abc1234",
+        )
+        assertEquals(UpdateStage.UpToDate, nightlyStore.state.value.stage)
+        assertNull(nightlyPrefs.current.cachedUpdateRelease)
+        assertNull(nightlyPrefs.current.skippedUpdateVersion)
+        assertNull(nightlyPrefs.current.skippedUpdateChannel)
+        assertFalse(partFile.exists())
+        assertFalse(stableApk.exists())
+        assertFalse(olderNightlyApk.exists())
+        assertFalse(equalNightlyApk.exists())
+        assertTrue(newerNightlyApk.exists())
+
+        // Now seed Nightly cache & skip, plus newer Stable APK, and switch back to Stable.
+        nightlyPrefs.recordUpdateCheckResult(
+            epochMs = 1_766_000_000_000L,
+            cachedRelease = CachedUpdateRelease(
+                channel = "nightly",
+                tagName = "nightly",
+                htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/nightly",
+                apkAssetName = "runner-android-nightly.def5678.20261222.1500.apk",
+                apkDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.def5678.20261222.1500.apk",
+                apkSizeBytes = 100L,
+                checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt",
+            ),
+        )
+        nightlyPrefs.setSkippedUpdateVersion("nightly.def5678.20261222.1500", channel = "nightly")
+        val stableOlder = File(updatesDir, "runner-android-v0.1.1.apk").apply { writeText("old-s") }
+        val stableNewer = File(updatesDir, "runner-android-v0.1.3.apk").apply { writeText("new-s") }
+
+        val (stableStore, stablePrefs) = newStore(
+            http = http,
+            prefsDir = prefsDir,
+            updatesDir = updatesDir,
+            channel = ReleaseChannel.Production,
+            installedVersion = "0.1.2",
+            installedVersionCode = 29_966_000,
+        )
+        assertEquals("Runner v0.1.2", stableStore.state.value.settingsAboutSubtitle)
+        assertEquals("v0.1.2", stableStore.state.value.aboutHeroInstalledPill)
+        assertEquals("0.1.2 (29966000)", stableStore.state.value.detailsInstalledVersion)
+        assertNull(stableStore.state.value.detailsBuildValue)
+        assertEquals("Stable", stableStore.state.value.detailsChannelValue)
+
+        assertEquals(UpdateStage.UpToDate, stableStore.state.value.stage)
+        assertNull(stablePrefs.current.cachedUpdateRelease)
+        assertNull(stablePrefs.current.skippedUpdateVersion)
+        assertNull(stablePrefs.current.skippedUpdateChannel)
+        assertFalse(newerNightlyApk.exists())
+        assertFalse(stableOlder.exists())
+        assertTrue(stableNewer.exists())
     }
 }

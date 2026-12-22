@@ -19,6 +19,7 @@ import com.wycstudios.runner.android.services.keystore.SecretStore
 import com.wycstudios.runner.android.services.update.AndroidApkInstaller
 import com.wycstudios.runner.android.services.update.ApkInstallHandler
 import com.wycstudios.runner.android.services.update.OkHttpUpdateHttpClient
+import com.wycstudios.runner.android.services.update.ReleaseChannel
 import com.wycstudios.runner.android.stores.AccountStore
 import com.wycstudios.runner.android.stores.Hosts
 import com.wycstudios.runner.android.stores.PreferencesStore
@@ -125,13 +126,18 @@ class RunnerApp : Application() {
             router = router,
         )
         val apkInstaller = AndroidApkInstaller(this)
+        val releaseChannel = ReleaseChannel.fromRaw(BuildConfig.RELEASE_CHANNEL)
         val updateStore = UpdateStore(
             preferencesStore = preferencesStore,
             httpClient = OkHttpUpdateHttpClient(),
             updatesDir = File(cacheDir, AndroidApkInstaller.UPDATES_CACHE_DIR),
             scope = appScope,
             enabled = BuildConfig.ENABLE_GITHUB_UPDATER,
+            releaseChannel = releaseChannel,
             installedVersionName = BuildConfig.VERSION_NAME,
+            installedVersionCode = BuildConfig.VERSION_CODE,
+            installedBuildStamp = BuildConfig.BUILD_STAMP,
+            installedBuildSha = BuildConfig.BUILD_SHA,
             canRequestPackageInstallsProvider = { apkInstaller.canRequestPackageInstalls() },
         )
 

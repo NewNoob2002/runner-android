@@ -1,5 +1,7 @@
 import java.io.File
+import java.util.Locale
 import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     alias(libs.plugins.android.application)
@@ -18,6 +20,24 @@ fun releaseSigningValue(envKey: String, propKey: String): String? =
     System.getenv(envKey)?.trim()?.takeIf { it.isNotEmpty() }
         ?: keystoreProperties.getProperty(propKey)?.trim()?.takeIf { it.isNotEmpty() }
 
+fun buildInput(envKey: String, propKey: String): String? =
+    System.getenv(envKey)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: (project.findProperty(propKey) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
+fun javaStringLiteral(value: String): String = buildString {
+    append('"')
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            else -> append(ch)
+        }
+    }
+    append('"')
+}
+
 val releaseStorePath = releaseSigningValue("RUNNER_KEYSTORE_PATH", "storeFile")
 val releaseStorePassword = releaseSigningValue("RUNNER_KEYSTORE_PASSWORD", "storePassword")
 val releaseKeyAlias = releaseSigningValue("RUNNER_KEY_ALIAS", "keyAlias")
@@ -32,12 +52,30 @@ val hasReleaseSigning = releaseStoreFile != null &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
 
+fun normalizeBuildSha(raw: String?): String? = raw
+    ?.trim()
+    ?.lowercase(Locale.US)
+    ?.takeIf { Regex("^[0-9a-f]{7,40}$").matches(it) }
+    ?.take(7)
+
 val enableGithubUpdater = System.getenv("RUNNER_ENABLE_GITHUB_UPDATER")
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
     ?.toBooleanStrictOrNull()
     ?: (project.findProperty("enableGithubUpdater") as? String)?.trim()?.toBooleanStrictOrNull()
     ?: true
+
+val releaseChannel = buildInput("RUNNER_RELEASE_CHANNEL", "releaseChannel") ?: "production"
+if (releaseChannel != "production" && releaseChannel != "nightly") {
+    throw GradleException(
+        "Unsupported RUNNER_RELEASE_CHANNEL '$releaseChannel'. Expected 'production' or 'nightly'.",
+    )
+}
+
+val buildStamp = buildInput("RUNNER_BUILD_STAMP", "buildStamp").orEmpty()
+val buildSha = normalizeBuildSha(System.getenv("RUNNER_BUILD_SHA"))
+    ?: normalizeBuildSha(project.findProperty("buildSha") as? String)
+    ?: ""
 
 android {
     namespace = "com.wycstudios.runner.android"
@@ -50,6 +88,9 @@ android {
         versionCode = System.getenv("RUNNER_VERSION_CODE")?.trim()?.toIntOrNull() ?: 1
         versionName = System.getenv("RUNNER_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "0.1.0"
         buildConfigField("boolean", "ENABLE_GITHUB_UPDATER", enableGithubUpdater.toString())
+        buildConfigField("String", "RELEASE_CHANNEL", javaStringLiteral(releaseChannel))
+        buildConfigField("String", "BUILD_STAMP", javaStringLiteral(buildStamp))
+        buildConfigField("String", "BUILD_SHA", javaStringLiteral(buildSha))
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

@@ -112,8 +112,16 @@ class UpdateVersionAndParserTest {
         val parsed = GitHubReleaseParser.parseLatestRelease(validJson).getOrThrow()
         assertTrue(parsed is ParsedGitHubRelease.Eligible)
         val release = (parsed as ParsedGitHubRelease.Eligible).release
+        assertEquals(ReleaseChannel.Production, release.channel)
         assertEquals(ReleaseVersion(0, 1, 2), release.version)
+        assertNull(release.nightlyVersion)
         assertEquals("v0.1.2", release.tagName)
+        assertEquals("v0.1.2", release.badgeLabel)
+        assertEquals("0.1.2", release.displayVersion)
+        assertEquals("0.1.2", release.versionKey)
+        assertEquals("Download update (v0.1.2)", release.downloadCtaLabel)
+        assertEquals("Install update (v0.1.2)", release.installCtaLabel)
+        assertEquals("Skip v0.1.2", release.skipCtaLabel)
         assertEquals("runner-android-v0.1.2.apk", release.apkAssetName)
         assertEquals(19293798L, release.apkSizeBytes)
         assertEquals("https://github.com/yicheng47/runner-android/releases/tag/v0.1.2", release.htmlUrl)
@@ -182,12 +190,307 @@ class UpdateVersionAndParserTest {
                 "\"name\": \"runner-android-v0.1.2.apk\"",
                 "\"name\": \"../runner-android-v0.1.2.apk\"",
             ),
+            "apk-state-not-uploaded" to validJson.replace(
+                "\"name\": \"runner-android-v0.1.2.apk\",",
+                "\"name\": \"runner-android-v0.1.2.apk\", \"state\": \"starter\",",
+            ),
+            "checksums-state-not-uploaded" to validJson.replace(
+                "\"name\": \"SHA256SUMS.txt\",",
+                "\"name\": \"SHA256SUMS.txt\", \"state\": \"open\",",
+            ),
+            "nightly-prerelease-on-stable" to """
+                {
+                  "tag_name": "nightly",
+                  "draft": false,
+                  "prerelease": true,
+                  "assets": [
+                    {"name": "runner-android-nightly.abc1234.20261222.1400.apk", "size": 100, "state": "uploaded", "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.abc1234.20261222.1400.apk"},
+                    {"name": "SHA256SUMS.txt", "size": 95, "state": "uploaded", "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt"}
+                  ]
+                }
+            """.trimIndent(),
+            "nightly-assets-on-non-prerelease-stable" to """
+                {
+                  "tag_name": "v0.1.2",
+                  "draft": false,
+                  "prerelease": false,
+                  "assets": [
+                    {"name": "runner-android-nightly.abc1234.20261222.1400.apk", "size": 100, "state": "uploaded", "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.abc1234.20261222.1400.apk"},
+                    {"name": "SHA256SUMS.txt", "size": 95, "state": "uploaded", "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt"}
+                  ]
+                }
+            """.trimIndent(),
         )
         for ((label, payload) in ineligibleCases) {
             assertEquals("Expected Ineligible for $label", ParsedGitHubRelease.Ineligible, GitHubReleaseParser.parseLatestRelease(payload).getOrThrow())
         }
 
         assertTrue(GitHubReleaseParser.parseLatestRelease("{not valid json").isFailure)
+    }
+
+    @Test
+    fun releaseChannelAndNightlyVersionParsingOrderingAndFilenameMatching() {
+        assertEquals(ReleaseChannel.Production, ReleaseChannel.fromRaw(null))
+        assertEquals(ReleaseChannel.Production, ReleaseChannel.fromRaw(""))
+        assertEquals(ReleaseChannel.Production, ReleaseChannel.fromRaw("production"))
+        assertEquals(ReleaseChannel.Production, ReleaseChannel.fromRaw("unknown"))
+        assertEquals(ReleaseChannel.Nightly, ReleaseChannel.fromRaw("nightly"))
+        assertEquals(ReleaseChannel.Nightly, ReleaseChannel.fromRaw(" NIGHTLY "))
+        assertNull(ReleaseChannel.parseStrict("beta"))
+        assertEquals("Stable", ReleaseChannel.Production.displayName)
+        assertEquals("Nightly", ReleaseChannel.Nightly.displayName)
+        assertEquals(UpdateHttpClient.LATEST_RELEASE_URL, ReleaseChannel.Production.releaseApiUrl)
+        assertEquals(UpdateHttpClient.NIGHTLY_RELEASE_URL, ReleaseChannel.Nightly.releaseApiUrl)
+        assertEquals("https://github.com/yicheng47/runner-android/releases/latest", ReleaseChannel.Production.releasePageUrl)
+        assertEquals("https://github.com/yicheng47/runner-android/releases/tag/nightly", ReleaseChannel.Nightly.releasePageUrl)
+        assertEquals(24L * 60L * 60L * 1_000L, ReleaseChannel.Production.autoCheckIntervalMs)
+        assertEquals(6L * 60L * 60L * 1_000L, ReleaseChannel.Nightly.autoCheckIntervalMs)
+
+        val older = NightlyVersion.parse("nightly.ABC1234.20261221.2359")!!
+        val sameStampDifferentSha = NightlyVersion.parse("nightly.9999999.20261221.2359")!!
+        val newer = NightlyVersion.parse("nightly.def5678.20261222.0001")!!
+
+        assertEquals("abc1234", older.shortSha)
+        assertEquals("20261221.2359", older.stamp)
+        assertEquals("nightly.abc1234.20261221.2359", older.key)
+        assertEquals("Nightly (abc1234)", older.displayLabel)
+        assertEquals(0, older.compareTo(sameStampDifferentSha))
+        assertTrue(older < newer)
+        assertFalse(newer < older)
+
+        val invalidKeys = listOf(
+            null,
+            "",
+            "0.1.2",
+            "v0.1.2",
+            "nightly.abc123.20261222.1400",
+            "nightly.abc12345.20261222.1400",
+            "nightly.zzzzzzz.20261222.1400",
+            "nightly.abc1234.2026122.1400",
+            "nightly.abc1234.20261222.140",
+            "nightly.abc1234.20261222-1400",
+            "preview-nightly.abc1234.20261222.1400",
+        )
+        for (raw in invalidKeys) {
+            assertNull("Expected '$raw' to be rejected", NightlyVersion.parse(raw))
+        }
+
+        assertEquals(
+            newer,
+            NightlyVersion.parseFromApkFilename("runner-android-nightly.DEF5678.20261222.0001.apk"),
+        )
+        assertNull(NightlyVersion.parseFromApkFilename("runner-android-nightly.def5678.20261222.0001-unsigned.apk"))
+        assertNull(NightlyVersion.parseFromApkFilename("runner-android-v0.1.2.apk"))
+        assertNull(NightlyVersion.parseFromApkFilename("../runner-android-nightly.def5678.20261222.0001.apk"))
+        assertNull(NightlyVersion.parseFromApkFilename("other-nightly.def5678.20261222.0001.apk"))
+    }
+
+    @Test
+    fun githubReleaseParserSelectsHighestUploadedNightlyAndRejectsInvalidNightlyPayloads() {
+        val validNightlyJson = """
+            {
+              "tag_name": "nightly",
+              "draft": false,
+              "prerelease": true,
+              "html_url": "https://github.com/yicheng47/runner-android/releases/tag/nightly",
+              "published_at": "2026-12-22T15:00:00Z",
+              "assets": [
+                {
+                  "name": "runner-android-nightly.111aaaa.20261221.0900.apk",
+                  "size": 19100000,
+                  "state": "uploaded",
+                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.111aaaa.20261221.0900.apk"
+                },
+                {
+                  "name": "runner-android-nightly.fff9999.20261223.0100.apk",
+                  "size": 19900000,
+                  "state": "starter",
+                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.fff9999.20261223.0100.apk"
+                },
+                {
+                  "name": "runner-android-nightly.eee8888.20261223.0200-unsigned.apk",
+                  "size": 19900000,
+                  "state": "uploaded",
+                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.eee8888.20261223.0200-unsigned.apk"
+                },
+                {
+                  "name": "runner-android-nightly.DEF5678.20261222.1500.apk",
+                  "size": 19293798,
+                  "state": "uploaded",
+                  "browser_download_url": "https://release-assets.githubusercontent.com/github-production-release-asset/runner-android-nightly.DEF5678.20261222.1500.apk"
+                },
+                {
+                  "name": "runner-android-nightly.222bbbb.20261220.0800.apk",
+                  "size": 19000000,
+                  "state": "uploaded",
+                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.222bbbb.20261220.0800.apk"
+                },
+                {
+                  "name": "SHA256SUMS.txt",
+                  "size": 210,
+                  "state": "uploaded",
+                  "browser_download_url": "https://objects.githubusercontent.com/github-production-release-asset/SHA256SUMS.txt"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = GitHubReleaseParser.parseNightlyRelease(validNightlyJson).getOrThrow()
+        assertTrue(parsed is ParsedGitHubRelease.Eligible)
+        val release = (parsed as ParsedGitHubRelease.Eligible).release
+        assertEquals(ReleaseChannel.Nightly, release.channel)
+        assertNull(release.version)
+        assertEquals(NightlyVersion("def5678", "20261222.1500"), release.nightlyVersion)
+        assertEquals("nightly", release.tagName)
+        assertEquals("nightly.def5678.20261222.1500", release.versionKey)
+        assertEquals("def5678", release.badgeLabel)
+        assertEquals("Nightly (def5678)", release.displayVersion)
+        assertEquals("Download Nightly (def5678)", release.downloadCtaLabel)
+        assertEquals("Install Nightly (def5678)", release.installCtaLabel)
+        assertEquals("Skip def5678", release.skipCtaLabel)
+        assertEquals("runner-android-nightly.DEF5678.20261222.1500.apk", release.apkAssetName)
+        assertEquals("https://github.com/yicheng47/runner-android/releases/tag/nightly", release.htmlUrl)
+
+        // Bad html_url falls back to canonical nightly release tag URL.
+        val badHtml = validNightlyJson.replace(
+            "https://github.com/yicheng47/runner-android/releases/tag/nightly",
+            "https://evil.example.com/nightly",
+        )
+        val fallback = (GitHubReleaseParser.parseNightlyRelease(badHtml).getOrThrow() as ParsedGitHubRelease.Eligible).release
+        assertEquals("https://github.com/yicheng47/runner-android/releases/tag/nightly", fallback.htmlUrl)
+
+        val ineligibleCases = listOf(
+            "draft" to validNightlyJson.replace("\"draft\": false", "\"draft\": true"),
+            "non-prerelease" to validNightlyJson.replace("\"prerelease\": true", "\"prerelease\": false"),
+            "wrong-tag" to validNightlyJson.replace("\"tag_name\": \"nightly\"", "\"tag_name\": \"v0.1.2\""),
+            "preview-nightly-tag" to validNightlyJson.replace("\"tag_name\": \"nightly\"", "\"tag_name\": \"preview-nightly\""),
+            "unsigned-only" to """
+                {
+                  "tag_name": "nightly",
+                  "draft": false,
+                  "prerelease": true,
+                  "assets": [
+                    {"name": "runner-android-nightly.def5678.20261222.1500-unsigned.apk", "size": 100, "state": "uploaded", "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.def5678.20261222.1500-unsigned.apk"},
+                    {"name": "SHA256SUMS.txt", "size": 95, "state": "uploaded", "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt"}
+                  ]
+                }
+            """.trimIndent(),
+            "non-uploaded-apk" to """
+                {
+                  "tag_name": "nightly",
+                  "draft": false,
+                  "prerelease": true,
+                  "assets": [
+                    {"name": "runner-android-nightly.def5678.20261222.1500.apk", "size": 100, "state": "starter", "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.def5678.20261222.1500.apk"},
+                    {"name": "SHA256SUMS.txt", "size": 95, "state": "uploaded", "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt"}
+                  ]
+                }
+            """.trimIndent(),
+            "non-uploaded-checksums" to validNightlyJson.replace(
+                "\"name\": \"SHA256SUMS.txt\",\n      \"size\": 210,\n      \"state\": \"uploaded\",",
+                "\"name\": \"SHA256SUMS.txt\",\n      \"size\": 210,\n      \"state\": \"starter\",",
+            ),
+            "missing-checksums" to """
+                {
+                  "tag_name": "nightly",
+                  "draft": false,
+                  "prerelease": true,
+                  "assets": [
+                    {"name": "runner-android-nightly.def5678.20261222.1500.apk", "size": 100, "state": "uploaded", "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.def5678.20261222.1500.apk"}
+                  ]
+                }
+            """.trimIndent(),
+            "disallowed-apk-host" to """
+                {
+                  "tag_name": "nightly",
+                  "draft": false,
+                  "prerelease": true,
+                  "assets": [
+                    {"name": "runner-android-nightly.def5678.20261222.1500.apk", "size": 100, "state": "uploaded", "browser_download_url": "https://evil.example.com/runner-android-nightly.def5678.20261222.1500.apk"},
+                    {"name": "SHA256SUMS.txt", "size": 95, "state": "uploaded", "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt"}
+                  ]
+                }
+            """.trimIndent(),
+            "http-checksums" to validNightlyJson.replace(
+                "https://objects.githubusercontent.com/github-production-release-asset/SHA256SUMS.txt",
+                "http://objects.githubusercontent.com/github-production-release-asset/SHA256SUMS.txt",
+            ),
+        )
+        for ((label, payload) in ineligibleCases) {
+            assertEquals("Expected Ineligible for $label", ParsedGitHubRelease.Ineligible, GitHubReleaseParser.parseNightlyRelease(payload).getOrThrow())
+        }
+    }
+
+    @Test
+    fun workflowContractsAndReleaseNotesMatchSpec() {
+        val repoRoot = sequenceOf(File("."), File(".."))
+            .map { it.canonicalFile }
+            .firstOrNull { File(it, ".github/workflows/release.yml").isFile }
+        assertNotNull("Expected repository root containing .github/workflows/release.yml", repoRoot)
+
+        val nightlyYml = File(repoRoot!!, ".github/workflows/nightly.yml").readText()
+        val nightlyOnMergeYml = File(repoRoot, ".github/workflows/nightly-on-merge.yml").readText()
+        val releaseYml = File(repoRoot, ".github/workflows/release.yml").readText()
+        val releaseNotes = File(repoRoot, "scripts/nightly-release-notes.md").readText()
+
+        // nightly.yml contract: dispatch, main guard, required signing + always cleanup, ordering, verify before prune-to-2.
+        assertTrue(nightlyYml.contains("workflow_dispatch:"))
+        assertTrue(nightlyYml.contains("contents: write"))
+        assertTrue(nightlyYml.contains("group: nightly"))
+        assertTrue(nightlyYml.contains("cancel-in-progress: true"))
+        assertTrue(nightlyYml.contains("refs/heads/main"))
+        assertTrue(nightlyYml.contains("RUNNER_KEYSTORE_BASE64"))
+        assertTrue(nightlyYml.contains("if: always()"))
+        assertTrue(nightlyYml.contains("rm -f \"\${RUNNER_TEMP}/runner-release.keystore\""))
+        assertTrue(nightlyYml.contains("RUNNER_RELEASE_CHANNEL=nightly"))
+        assertTrue(nightlyYml.contains("version_code=$(( $(date -u +%s) / 60 ))"))
+        assertTrue(nightlyYml.contains("make test"))
+        assertTrue(nightlyYml.contains("make release"))
+        assertTrue(nightlyYml.contains("scripts/verify-16k-apk.sh"))
+        assertTrue(nightlyYml.contains("--prerelease"))
+        assertTrue(nightlyYml.contains("--draft=false"))
+        assertTrue(nightlyYml.contains("--latest=false"))
+        assertTrue(nightlyYml.contains(".prerelease == true and (.draft | not)"))
+        assertTrue(nightlyYml.contains("select(.state == \"uploaded\")"))
+        assertTrue(nightlyYml.contains("HTTP 404"))
+        assertTrue(nightlyYml.contains("releases/latest"))
+        assertTrue(nightlyYml.contains("sed -n '3,\$p'"))
+        assertTrue(nightlyYml.contains("if: failure() || cancelled()"))
+        assertTrue(nightlyYml.contains("GITHUB_STEP_SUMMARY"))
+
+        val uploadApkIdx = nightlyYml.indexOf("gh release upload nightly \"dist/\${APK_NAME}\" --clobber")
+        val uploadSumsIdx = nightlyYml.indexOf("gh release upload nightly \"dist/SHA256SUMS.txt\" --clobber")
+        val verifyIdx = nightlyYml.indexOf("Verify published nightly release before pruning")
+        val pruneIdx = nightlyYml.indexOf("Prune older nightly APKs to newest two builds")
+        assertTrue("APK upload must precede SHA256SUMS.txt upload", uploadApkIdx in 0 until uploadSumsIdx)
+        assertTrue("SHA256SUMS.txt upload must precede verification", uploadSumsIdx < verifyIdx)
+        assertTrue("Verification must precede pruning", verifyIdx < pruneIdx)
+
+        // nightly-on-merge.yml contract: merge-only, docs ignore, cancel older runs, 20-min sleep, re-verify latest merge, dispatch nightly.yml.
+        assertTrue(nightlyOnMergeYml.contains("paths-ignore:"))
+        assertTrue(nightlyOnMergeYml.contains("'docs/**'"))
+        assertTrue(nightlyOnMergeYml.contains("'**/*.md'"))
+        assertTrue(nightlyOnMergeYml.contains("actions: write"))
+        assertTrue(nightlyOnMergeYml.contains("contents: read"))
+        assertTrue(nightlyOnMergeYml.contains("github.run_attempt == 1"))
+        assertTrue(nightlyOnMergeYml.contains("-lt 2"))
+        assertTrue(nightlyOnMergeYml.contains("for status in queued in_progress;"))
+        assertTrue(nightlyOnMergeYml.contains("sleep 1200"))
+        assertTrue(nightlyOnMergeYml.contains("git log -1 --format=%H --first-parent --merges"))
+        assertTrue(nightlyOnMergeYml.contains("gh workflow run nightly.yml --repo \"\${GITHUB_REPOSITORY}\" --ref main"))
+
+        // release.yml contract: UTC-minute versionCode + production BuildConfig env exports + preserved vX.Y.Z flow.
+        assertTrue(releaseYml.contains("version_code=$(( $(date -u +%s) / 60 ))"))
+        assertTrue(releaseYml.contains("RUNNER_RELEASE_CHANNEL=production"))
+        assertTrue(releaseYml.contains("RUNNER_BUILD_STAMP="))
+        assertTrue(releaseYml.contains("RUNNER_BUILD_SHA="))
+        assertTrue(releaseYml.contains("runner-android-\${{ steps.version.outputs.tag }}.apk"))
+
+        // scripts/nightly-release-notes.md contract.
+        assertTrue(releaseNotes.contains("com.wycstudios.runner.android"))
+        assertTrue(releaseNotes.contains("SHA256SUMS.txt"))
+        assertTrue(releaseNotes.contains("Settings → About"))
+        assertTrue(releaseNotes.contains("versionCode"))
     }
 
     @Test

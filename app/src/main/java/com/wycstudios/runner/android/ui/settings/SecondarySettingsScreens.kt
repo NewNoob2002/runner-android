@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,13 +42,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.wycstudios.runner.android.BuildConfig
+import androidx.compose.ui.unit.sp
 import com.wycstudios.runner.android.models.SecretRedactor
+import com.wycstudios.runner.android.services.update.ReleaseChannel
 import com.wycstudios.runner.android.stores.AccountState
 import com.wycstudios.runner.android.stores.AccountStore
 import com.wycstudios.runner.android.stores.Hosts
@@ -250,6 +257,10 @@ fun SettingsAboutScreen(
         ) {
             if (updateState.enabled) {
                 item(key = "update_hero") {
+                    val fallbackReleasesUrl = when (updateState.channel) {
+                        ReleaseChannel.Production -> ExternalLinks.RUNNER_ANDROID_RELEASES_URL
+                        ReleaseChannel.Nightly -> ExternalLinks.RUNNER_ANDROID_NIGHTLY_RELEASE_URL
+                    }
                     AboutUpdateHeroCard(
                         state = updateState,
                         nowEpochMs = nowEpochMs,
@@ -262,7 +273,7 @@ fun SettingsAboutScreen(
                         onRetry = { updateStore.retry() },
                         onOpenReleaseNotes = { url -> ExternalLinks.openInCustomTab(context, url) },
                         onOpenReleases = {
-                            ExternalLinks.openInCustomTab(context, ExternalLinks.RUNNER_ANDROID_RELEASES_URL)
+                            ExternalLinks.openInCustomTab(context, fallbackReleasesUrl)
                         },
                     )
                 }
@@ -270,13 +281,27 @@ fun SettingsAboutScreen(
             item(key = "details_card") {
                 RunnerCard {
                     if (updateState.enabled) {
-                        InfoRow("Installed version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                        InfoRow("Installed version", updateState.detailsInstalledVersion)
+                        val buildValue = updateState.detailsBuildValue
+                        if (buildValue != null) {
+                            RunnerDivider()
+                            InfoRow("Build", buildValue)
+                        }
+                        RunnerDivider()
+                        InfoRow("Channel", updateState.detailsChannelValue)
                         RunnerDivider()
                         InfoRow("Distribution", "GitHub Releases")
                     } else {
                         InfoRow("Application", "Runner Android")
                         RunnerDivider()
-                        InfoRow("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                        InfoRow("Version", updateState.detailsInstalledVersion)
+                        val buildValue = updateState.detailsBuildValue
+                        if (buildValue != null) {
+                            RunnerDivider()
+                            InfoRow("Build", buildValue)
+                        }
+                        RunnerDivider()
+                        InfoRow("Channel", updateState.detailsChannelValue)
                     }
                     RunnerDivider()
                     InfoRow("Companion protocol", "v1 (Noise + CPace)")
@@ -306,6 +331,7 @@ fun SettingsAboutScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AboutUpdateHeroCard(
     state: UpdateUiState,
@@ -352,9 +378,10 @@ private fun AboutUpdateHeroCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = "Runner Android",
@@ -362,20 +389,44 @@ private fun AboutUpdateHeroCard(
                             color = colors.fg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
                         )
+                        val isNightly = state.channel == ReleaseChannel.Nightly
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(colors.raised)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                .padding(
+                                    horizontal = if (isNightly) 6.dp else 7.dp,
+                                    vertical = 2.dp,
+                                ),
                         ) {
-                            Text(
-                                text = "v${state.installedVersionName}",
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                                color = colors.fg2,
-                                maxLines = 1,
-                            )
+                            if (isNightly) {
+                                val shaText = state.installedBuildSha ?: "dev"
+                                val baseStyle = MaterialTheme.typography.labelMedium
+                                Text(
+                                    text = buildAnnotatedString {
+                                        append("Nightly (")
+                                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
+                                            append(shaText)
+                                        }
+                                        append(")")
+                                    },
+                                    style = baseStyle.copy(
+                                        fontSize = (baseStyle.fontSize.value - 0.5f).sp,
+                                    ),
+                                    color = colors.fg2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                Text(
+                                    text = state.aboutHeroInstalledPill,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                                    color = colors.fg2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 
@@ -414,7 +465,7 @@ private fun AboutUpdateHeroCard(
 
                 is UpdateStage.Available -> {
                     UpdateAccentPrimaryButton(
-                        text = "Download update (${stage.release.tagName})",
+                        text = stage.release.downloadCtaLabel,
                         icon = RunnerIcons.Download,
                         onClick = onDownloadUpdate,
                     )
@@ -423,7 +474,7 @@ private fun AboutUpdateHeroCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         UpdateActionButton(
-                            text = "Skip ${stage.release.tagName}",
+                            text = stage.release.skipCtaLabel,
                             leadingIcon = RunnerIcons.BellOff,
                             leadingIconTint = colors.fg2,
                             modifier = Modifier.weight(1f),
@@ -483,7 +534,7 @@ private fun AboutUpdateHeroCard(
 
                 is UpdateStage.ReadyToInstall -> {
                     UpdateAccentPrimaryButton(
-                        text = "Install update (${stage.release.tagName})",
+                        text = stage.release.installCtaLabel,
                         icon = RunnerIcons.PackageCheck,
                         onClick = onInstallUpdate,
                     )
@@ -510,7 +561,7 @@ private fun AboutUpdateHeroCard(
 
                 is UpdateStage.Skipped -> {
                     UpdateAccentPrimaryButton(
-                        text = "Download update (${stage.release.tagName})",
+                        text = stage.release.downloadCtaLabel,
                         icon = RunnerIcons.Download,
                         onClick = onDownloadUpdate,
                     )
@@ -571,14 +622,7 @@ private fun AboutUpdateHeroCard(
                             textColor = colors.fg2,
                             fillWidth = false,
                             horizontalPadding = 13.dp,
-                            onClick = {
-                                val fallbackUrl = stage.failedRelease?.htmlUrl
-                                if (fallbackUrl != null) {
-                                    onOpenReleaseNotes(fallbackUrl)
-                                } else {
-                                    onOpenReleases()
-                                }
-                            },
+                            onClick = onOpenReleases,
                         )
                     }
                 }
@@ -637,7 +681,7 @@ private fun UpdateHeroStatusRow(
                         .background(colors.accent),
                 )
                 Text(
-                    text = "Runner ${release.version} is available$sizeSuffix",
+                    text = "Runner ${release.displayVersion} is available$sizeSuffix",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.fg,
                     maxLines = 2,
@@ -647,7 +691,7 @@ private fun UpdateHeroStatusRow(
 
             is UpdateStage.Downloading -> {
                 Text(
-                    text = "Downloading Runner ${stage.release.version}…",
+                    text = "Downloading Runner ${stage.release.displayVersion}…",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.fg,
                     maxLines = 2,
@@ -674,7 +718,7 @@ private fun UpdateHeroStatusRow(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "Runner ${stage.release.version} verified · Ready to install",
+                    text = "Runner ${stage.release.displayVersion} verified · Ready to install",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.fg,
                     maxLines = 2,
@@ -922,11 +966,24 @@ private fun InfoRow(label: String, value: String) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.fg2)
-        Text(value, style = MaterialTheme.typography.bodyMedium, color = colors.fg)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.fg2,
+            maxLines = 1,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

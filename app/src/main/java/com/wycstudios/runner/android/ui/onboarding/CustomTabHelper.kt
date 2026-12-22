@@ -11,6 +11,8 @@ object ExternalLinks {
     const val RUNNER_DESKTOP_URL: String = "https://github.com/yicheng47/runner"
     const val RUNNER_ANDROID_URL: String = "https://github.com/yicheng47/runner-android"
     const val RUNNER_ANDROID_RELEASES_URL: String = "https://github.com/yicheng47/runner-android/releases"
+    const val RUNNER_ANDROID_NIGHTLY_RELEASE_URL: String =
+        "https://github.com/yicheng47/runner-android/releases/tag/nightly"
     const val RUNNER_ANDROID_ISSUES_URL: String = "https://github.com/yicheng47/runner-android/issues"
 
     fun openInCustomTab(context: Context, url: String) {

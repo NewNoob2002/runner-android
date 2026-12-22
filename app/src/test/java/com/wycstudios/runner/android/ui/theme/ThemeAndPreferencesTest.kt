@@ -188,28 +188,36 @@ class ThemeAndPreferencesTest {
     fun updatePreferencesPersistAndRemainBackwardCompatibleWithOlderJson() {
         val legacyDir = tempFolder.newFolder("legacy-update-prefs")
         File(legacyDir, PreferencesStore.FILE_NAME).writeText(
-            """{"deviceName":"Pixel 9","keepAliveEnabled":true}""",
+            """{"deviceName":"Pixel 9","keepAliveEnabled":true,"skippedUpdateVersion":"0.1.2","cachedUpdateRelease":{"tagName":"v0.1.2","htmlUrl":"https://github.com/yicheng47/runner-android/releases/tag/v0.1.2","apkAssetName":"runner-android-v0.1.2.apk","apkDownloadUrl":"https://github.com/yicheng47/runner-android/releases/download/v0.1.2/runner-android-v0.1.2.apk","apkSizeBytes":100,"checksumsDownloadUrl":"https://github.com/yicheng47/runner-android/releases/download/v0.1.2/SHA256SUMS.txt"}}""",
         )
         val legacyStore = PreferencesStore(legacyDir, defaultDeviceName = "Android")
         assertEquals(0L, legacyStore.current.lastUpdateCheckEpochMs)
-        assertEquals(null, legacyStore.current.skippedUpdateVersion)
-        assertEquals(null, legacyStore.current.cachedUpdateRelease)
+        assertEquals("0.1.2", legacyStore.current.skippedUpdateVersion)
+        assertEquals(null, legacyStore.current.skippedUpdateChannel)
+        assertEquals("production", legacyStore.current.cachedUpdateRelease?.channel)
         assertTrue(legacyStore.current.keepAliveEnabled)
 
         val cached = CachedUpdateRelease(
-            tagName = "v0.1.2",
-            htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/v0.1.2",
-            apkAssetName = "runner-android-v0.1.2.apk",
-            apkDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/v0.1.2/runner-android-v0.1.2.apk",
+            channel = "nightly",
+            tagName = "nightly",
+            htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/nightly",
+            apkAssetName = "runner-android-nightly.def5678.20261222.1500.apk",
+            apkDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.def5678.20261222.1500.apk",
             apkSizeBytes = 19_293_798L,
-            checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/v0.1.2/SHA256SUMS.txt",
+            checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt",
         )
         legacyStore.recordUpdateCheckResult(epochMs = 1_766_000_000_000L, cachedRelease = cached)
-        legacyStore.setSkippedUpdateVersion(" 0.1.2 ")
+        legacyStore.setSkippedUpdateVersion(" nightly.def5678.20261222.1500 ", channel = "nightly")
         val reloaded = PreferencesStore(legacyDir, defaultDeviceName = "Android")
         assertEquals(1_766_000_000_000L, reloaded.current.lastUpdateCheckEpochMs)
-        assertEquals("0.1.2", reloaded.current.skippedUpdateVersion)
+        assertEquals("nightly.def5678.20261222.1500", reloaded.current.skippedUpdateVersion)
+        assertEquals("nightly", reloaded.current.skippedUpdateChannel)
         assertEquals(cached, reloaded.current.cachedUpdateRelease)
+
+        // Cap raised to 64 chars (values up to 64 survive intact; longer values clamp at 64).
+        val exact64 = "nightly." + "a".repeat(56)
+        reloaded.setSkippedUpdateVersion(exact64 + "overflow", channel = "nightly")
+        assertEquals(exact64, reloaded.current.skippedUpdateVersion)
 
         reloaded.setLastUpdateCheckEpochMs(-500L)
         reloaded.setSkippedUpdateVersion("   ")
@@ -217,6 +225,7 @@ class ThemeAndPreferencesTest {
         val clamped = PreferencesStore(legacyDir, defaultDeviceName = "Android")
         assertEquals(0L, clamped.current.lastUpdateCheckEpochMs)
         assertEquals(null, clamped.current.skippedUpdateVersion)
+        assertEquals(null, clamped.current.skippedUpdateChannel)
         assertEquals(null, clamped.current.cachedUpdateRelease)
     }
 

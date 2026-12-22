@@ -31,8 +31,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.wycstudios.runner.android.BuildConfig
 import com.wycstudios.runner.android.stores.AccountState
 import com.wycstudios.runner.android.stores.AccountStore
 import com.wycstudios.runner.android.stores.Hosts
@@ -51,6 +51,7 @@ fun SettingsIndexScreen(
     accountStore: AccountStore,
     hosts: Hosts,
     preferencesStore: PreferencesStore,
+    aboutSubtitle: String,
     updateBadgeVersion: String? = null,
     onBack: () -> Unit,
     onNavigate: (Destination) -> Unit,
@@ -187,7 +188,7 @@ fun SettingsIndexScreen(
                     SettingsNavRow(
                         icon = RunnerIcons.Info,
                         title = "About",
-                        subtitle = "Runner ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        subtitle = aboutSubtitle,
                         trailingBadge = updateBadgeVersion,
                         onClick = { onNavigate(Destination.SettingsAbout) },
                     )
@@ -239,12 +240,16 @@ private fun SettingsNavRow(
                 text = title,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.fg2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

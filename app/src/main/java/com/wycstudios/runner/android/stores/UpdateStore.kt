@@ -3,7 +3,9 @@ package com.wycstudios.runner.android.stores
 import com.wycstudios.runner.android.BuildConfig
 import com.wycstudios.runner.android.services.update.GitHubReleaseParser
 import com.wycstudios.runner.android.services.update.InstallLaunchResult
+import com.wycstudios.runner.android.services.update.NightlyVersion
 import com.wycstudios.runner.android.services.update.ParsedGitHubRelease
+import com.wycstudios.runner.android.services.update.ReleaseChannel
 import com.wycstudios.runner.android.services.update.ReleaseUpdate
 import com.wycstudios.runner.android.services.update.ReleaseVersion
 import com.wycstudios.runner.android.services.update.Sha256SumsParser
@@ -53,13 +55,50 @@ data class PendingInstallRequest(
 
 data class UpdateUiState(
     val enabled: Boolean = true,
+    val channel: ReleaseChannel = ReleaseChannel.Production,
     val installedVersionName: String = BuildConfig.VERSION_NAME,
+    val installedVersionCode: Int = BuildConfig.VERSION_CODE,
+    val installedBuildStamp: String? = null,
+    val installedBuildSha: String? = null,
     val stage: UpdateStage = UpdateStage.UpToDate,
     val lastCheckedEpochMs: Long = 0L,
     val showSettingsDot: Boolean = false,
     val settingsBadgeVersion: String? = null,
     val pendingInstallRequest: PendingInstallRequest? = null,
-)
+) {
+    val installedNightlyTag: String
+        get() = "Nightly (${installedBuildSha ?: "dev"})"
+
+    val settingsAboutSubtitle: String
+        get() = when (channel) {
+            ReleaseChannel.Production -> "Runner v${installedVersionName.trim().removePrefix("v")}"
+            ReleaseChannel.Nightly -> "Runner $installedNightlyTag"
+        }
+
+    val aboutHeroInstalledPill: String
+        get() = when (channel) {
+            ReleaseChannel.Production -> "v${installedVersionName.trim().removePrefix("v")}"
+            ReleaseChannel.Nightly -> installedNightlyTag
+        }
+
+    val detailsInstalledVersion: String
+        get() = when (channel) {
+            ReleaseChannel.Production -> "${installedVersionName.trim().removePrefix("v")} ($installedVersionCode)"
+            ReleaseChannel.Nightly -> installedNightlyTag
+        }
+
+    val detailsBuildValue: String?
+        get() = when (channel) {
+            ReleaseChannel.Production -> null
+            ReleaseChannel.Nightly -> {
+                val stamp = installedBuildStamp ?: "Unstamped"
+                "$stamp ($installedVersionCode)"
+            }
+        }
+
+    val detailsChannelValue: String
+        get() = channel.displayName
+}
 
 /**
  * Application-scoped state owner for GitHub Releases update checks, streaming APK downloads,
@@ -71,14 +110,28 @@ class UpdateStore(
     private val updatesDir: File,
     private val scope: CoroutineScope,
     private val enabled: Boolean = BuildConfig.ENABLE_GITHUB_UPDATER,
+    private val releaseChannel: ReleaseChannel = ReleaseChannel.fromRaw(BuildConfig.RELEASE_CHANNEL),
     private val installedVersionName: String = BuildConfig.VERSION_NAME,
+    private val installedVersionCode: Int = BuildConfig.VERSION_CODE,
+    private val installedBuildStamp: String = BuildConfig.BUILD_STAMP,
+    private val installedBuildSha: String = BuildConfig.BUILD_SHA,
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val canRequestPackageInstallsProvider: () -> Boolean = { false },
-    private val releaseApiUrl: String = UpdateHttpClient.LATEST_RELEASE_URL,
+    private val releaseApiUrl: String = releaseChannel.releaseApiUrl,
 ) {
     private val stateLock = Any()
     private val installedVersion: ReleaseVersion? = ReleaseVersion.parse(installedVersionName)
+    private val normalizedBuildStamp: String? = installedBuildStamp.trim().takeIf { NightlyVersion.isValidStamp(it) }
+    private val normalizedBuildSha: String? =
+        if (releaseChannel == ReleaseChannel.Nightly && normalizedBuildStamp == null) {
+            null
+        } else {
+            NightlyVersion.normalizeShortSha(installedBuildSha)
+        }
+    private val isUnstampedNightly: Boolean =
+        releaseChannel == ReleaseChannel.Nightly && normalizedBuildStamp == null
+    private val autoCheckIntervalMs: Long = releaseChannel.autoCheckIntervalMs
     private val userAgent: String = "runner-android/${installedVersionName.trim().ifEmpty { "0.1.0" }}"
 
     private var activeJob: Job? = null
@@ -90,12 +143,17 @@ class UpdateStore(
     private var verifiedApkFile: File? = null
     private var awaitingInstallPermission: Boolean = false
     private var nextInstallRequestId: Long = 1L
-    private var inMemorySkippedVersion: ReleaseVersion? = null
+    private var inMemorySkippedStable: ReleaseVersion? = null
+    private var inMemorySkippedNightly: NightlyVersion? = null
 
     private val _state = MutableStateFlow(
         UpdateUiState(
             enabled = enabled,
+            channel = releaseChannel,
             installedVersionName = installedVersionName,
+            installedVersionCode = installedVersionCode,
+            installedBuildStamp = normalizedBuildStamp,
+            installedBuildSha = normalizedBuildSha,
             stage = UpdateStage.UpToDate,
             lastCheckedEpochMs = if (enabled) preferencesStore.current.lastUpdateCheckEpochMs else 0L,
         ),
@@ -110,13 +168,14 @@ class UpdateStore(
 
     init {
         if (enabled) {
+            cleanupMismatchedChannelPreferences()
             cleanupStaleFiles()
             restoreCachedRelease()
         }
     }
 
     fun maybeCheckOnForeground(): Job? {
-        if (!enabled) return null
+        if (!enabled || isUnstampedNightly) return null
         val generation: Long
         synchronized(stateLock) {
             if (activeJob?.isActive == true) return null
@@ -130,7 +189,7 @@ class UpdateStore(
             val now = clockMs()
             val lastCheck = _state.value.lastCheckedEpochMs
                 .coerceAtLeast(preferencesStore.current.lastUpdateCheckEpochMs)
-            if (lastCheck > 0L && now >= lastCheck && now - lastCheck < AUTO_CHECK_INTERVAL_MS) {
+            if (lastCheck > 0L && now >= lastCheck && now - lastCheck < autoCheckIntervalMs) {
                 return null
             }
             generation = ++activeGeneration
@@ -149,6 +208,17 @@ class UpdateStore(
 
     fun checkNow(): Job? {
         if (!enabled) return null
+        if (isUnstampedNightly) {
+            synchronized(stateLock) {
+                activeGeneration++
+                activeJob = null
+                activeCheckIsManual = false
+                awaitingInstallPermission = false
+                verifiedApkFile = null
+                publishStageLocked(UpdateStage.UpToDate, clearPendingInstall = true)
+            }
+            return null
+        }
         val generation: Long
         val supersededJob: Job?
         synchronized(stateLock) {
@@ -266,8 +336,22 @@ class UpdateStore(
         synchronized(stateLock) {
             val available = _state.value.stage as? UpdateStage.Available ?: return
             release = available.release
-            inMemorySkippedVersion = release.version
-            runCatching { preferencesStore.setSkippedUpdateVersion(release.version.toString()) }
+            when (release.channel) {
+                ReleaseChannel.Production -> {
+                    val ver = release.version ?: return
+                    inMemorySkippedStable = inMemorySkippedStable?.let { maxOf(it, ver) } ?: ver
+                }
+                ReleaseChannel.Nightly -> {
+                    val ver = release.nightlyVersion ?: return
+                    inMemorySkippedNightly = inMemorySkippedNightly?.let { maxOf(it, ver) } ?: ver
+                }
+            }
+            runCatching {
+                preferencesStore.setSkippedUpdateVersion(
+                    version = release.versionKey,
+                    channel = release.channel.wireValue,
+                )
+            }
             publishStageLocked(UpdateStage.Skipped(release))
         }
     }
@@ -392,7 +476,10 @@ class UpdateStore(
                     )
                 }
                 is UpdateHttpResponse.Success -> {
-                    val parsed = GitHubReleaseParser.parseLatestRelease(response.body).getOrElse {
+                    val parsed = GitHubReleaseParser.parseRelease(
+                        bodyJson = response.body,
+                        channel = releaseChannel,
+                    ).getOrElse {
                         handleCheckFailure(
                             manual = manual,
                             generation = generation,
@@ -404,8 +491,7 @@ class UpdateStore(
                     val eligibleNewer = when (parsed) {
                         ParsedGitHubRelease.Ineligible -> null
                         is ParsedGitHubRelease.Eligible -> {
-                            val current = installedVersion
-                            if (current != null && parsed.release.version > current) parsed.release else null
+                            if (isNewerThanInstalled(parsed.release)) parsed.release else null
                         }
                     }
                     recordSuccessfulCheck(generation = generation, eligibleNewer = eligibleNewer)
@@ -616,9 +702,32 @@ class UpdateStore(
         }
     }
 
+    private fun cleanupMismatchedChannelPreferences() {
+        val prefs = preferencesStore.current
+        val cached = prefs.cachedUpdateRelease
+        if (cached != null) {
+            val cachedChannel = ReleaseChannel.parseStrict(cached.channel)
+            if (cachedChannel != releaseChannel || isUnstampedNightly) {
+                runCatching { preferencesStore.clearCachedUpdateRelease() }
+            }
+        }
+        if (prefs.skippedUpdateVersion != null) {
+            val skippedChannel = resolvePersistedSkipChannel(prefs.skippedUpdateChannel)
+            if (skippedChannel != releaseChannel) {
+                runCatching { preferencesStore.setSkippedUpdateVersion(null) }
+            }
+        }
+    }
+
     private fun restoreCachedRelease() {
+        if (isUnstampedNightly) return
         val cached = preferencesStore.current.cachedUpdateRelease ?: return
+        if (ReleaseChannel.parseStrict(cached.channel) != releaseChannel) {
+            runCatching { preferencesStore.clearCachedUpdateRelease() }
+            return
+        }
         val restored = GitHubReleaseParser.validateReleaseUpdate(
+            channel = releaseChannel,
             tagName = cached.tagName,
             htmlUrl = cached.htmlUrl,
             apkAssetName = cached.apkAssetName,
@@ -627,8 +736,7 @@ class UpdateStore(
             checksumsDownloadUrl = cached.checksumsDownloadUrl,
             publishedAt = cached.publishedAt,
         )
-        val current = installedVersion
-        if (restored == null || current == null || restored.version <= current) {
+        if (restored == null || !isNewerThanInstalled(restored)) {
             runCatching { preferencesStore.clearCachedUpdateRelease() }
             return
         }
@@ -649,8 +757,18 @@ class UpdateStore(
                     continue
                 }
                 if (name.lowercase(Locale.US).endsWith(".apk")) {
-                    val fileVersion = ReleaseVersion.parseFromApkFilename(name)
-                    if (fileVersion == null || (installedVersion != null && fileVersion <= installedVersion)) {
+                    val keep = when (releaseChannel) {
+                        ReleaseChannel.Production -> {
+                            val fileVersion = ReleaseVersion.parseFromApkFilename(name)
+                            fileVersion != null && (installedVersion == null || fileVersion > installedVersion)
+                        }
+                        ReleaseChannel.Nightly -> {
+                            val fileNightly = NightlyVersion.parseFromApkFilename(name)
+                            val currentStamp = normalizedBuildStamp
+                            fileNightly != null && currentStamp != null && fileNightly.stamp > currentStamp
+                        }
+                    }
+                    if (!keep) {
                         file.delete()
                     }
                 }
@@ -675,18 +793,61 @@ class UpdateStore(
         }
     }
 
-    private fun stageForRelease(release: ReleaseUpdate): UpdateStage =
-        if (isVersionSkipped(release.version)) UpdateStage.Skipped(release) else UpdateStage.Available(release)
-
-    private fun isVersionSkipped(version: ReleaseVersion): Boolean {
-        val persisted = ReleaseVersion.parse(preferencesStore.current.skippedUpdateVersion)
-        val effective = when {
-            persisted != null && inMemorySkippedVersion != null -> maxOf(persisted, inMemorySkippedVersion!!)
-            persisted != null -> persisted
-            else -> inMemorySkippedVersion
+    private fun isNewerThanInstalled(release: ReleaseUpdate): Boolean {
+        if (release.channel != releaseChannel) return false
+        return when (releaseChannel) {
+            ReleaseChannel.Production -> {
+                val current = installedVersion ?: return false
+                val remote = release.version ?: return false
+                remote > current
+            }
+            ReleaseChannel.Nightly -> {
+                val currentStamp = normalizedBuildStamp ?: return false
+                val remoteStamp = release.nightlyVersion?.stamp ?: return false
+                remoteStamp > currentStamp
+            }
         }
-        return effective != null && effective >= version
     }
+
+    private fun stageForRelease(release: ReleaseUpdate): UpdateStage =
+        if (isReleaseSkipped(release)) UpdateStage.Skipped(release) else UpdateStage.Available(release)
+
+    private fun isReleaseSkipped(release: ReleaseUpdate): Boolean {
+        if (release.channel != releaseChannel) return false
+        val persistedKey = persistedSkipKeyForRunningChannel()
+        return when (releaseChannel) {
+            ReleaseChannel.Production -> {
+                val remote = release.version ?: return false
+                val persisted = ReleaseVersion.parse(persistedKey)
+                val effective = when {
+                    persisted != null && inMemorySkippedStable != null -> maxOf(persisted, inMemorySkippedStable!!)
+                    persisted != null -> persisted
+                    else -> inMemorySkippedStable
+                }
+                effective != null && effective >= remote
+            }
+            ReleaseChannel.Nightly -> {
+                val remote = release.nightlyVersion ?: return false
+                val persisted = NightlyVersion.parse(persistedKey)
+                val effective = when {
+                    persisted != null && inMemorySkippedNightly != null -> maxOf(persisted, inMemorySkippedNightly!!)
+                    persisted != null -> persisted
+                    else -> inMemorySkippedNightly
+                }
+                effective != null && effective.stamp >= remote.stamp
+            }
+        }
+    }
+
+    private fun persistedSkipKeyForRunningChannel(): String? {
+        val prefs = preferencesStore.current
+        val rawVersion = prefs.skippedUpdateVersion ?: return null
+        val channel = resolvePersistedSkipChannel(prefs.skippedUpdateChannel)
+        return if (channel == releaseChannel) rawVersion else null
+    }
+
+    private fun resolvePersistedSkipChannel(rawChannel: String?): ReleaseChannel? =
+        if (rawChannel == null) ReleaseChannel.Production else ReleaseChannel.parseStrict(rawChannel)
 
     private fun clearActiveJobIfCurrent(generation: Long) {
         synchronized(stateLock) {
@@ -732,13 +893,14 @@ class UpdateStore(
             -> null
         } ?: return false to null
 
-        if (isVersionSkipped(release.version)) {
+        if (isReleaseSkipped(release)) {
             return false to null
         }
-        return true to release.version.tagName
+        return true to release.badgeLabel
     }
 
     private fun ReleaseUpdate.toCachedMetadata(): CachedUpdateRelease = CachedUpdateRelease(
+        channel = channel.wireValue,
         tagName = tagName,
         htmlUrl = htmlUrl,
         apkAssetName = apkAssetName,
@@ -760,7 +922,8 @@ class UpdateStore(
     }
 
     companion object {
-        const val AUTO_CHECK_INTERVAL_MS: Long = 24L * 60L * 60L * 1_000L
+        const val AUTO_CHECK_INTERVAL_MS: Long = ReleaseChannel.PRODUCTION_AUTO_CHECK_INTERVAL_MS
+        const val NIGHTLY_AUTO_CHECK_INTERVAL_MS: Long = ReleaseChannel.NIGHTLY_AUTO_CHECK_INTERVAL_MS
         private const val PART_SUFFIX: String = ".part"
 
         fun formatByteSize(bytes: Long): String {

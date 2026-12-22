@@ -1,0 +1,366 @@
+name: Nightly APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANDROID_NDK_VERSION: "29.0.14206865"
+      ANDROID_COMPILE_SDK: "37.0"
+      ANDROID_BUILD_TOOLS: "37.0.0"
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Guard main branch
+        run: |
+          if [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
+            echo "error: nightly must be cut from refs/heads/main, not ${GITHUB_REF}" >&2
+            exit 1
+          fi
+
+      - name: Require release signing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.RUNNER_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.RUNNER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RUNNER_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RUNNER_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASS" || -z "$KEY_ALIAS" || -z "$KEY_PASS" ]]; then
+            echo "error: RUNNER_KEYSTORE_BASE64, RUNNER_KEYSTORE_PASSWORD, RUNNER_KEY_ALIAS, and RUNNER_KEY_PASSWORD are required for nightly builds." >&2
+            exit 1
+          fi
+          ks_path="${RUNNER_TEMP}/runner-release.keystore"
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$ks_path"
+          chmod 600 "$ks_path"
+          if [[ ! -s "$ks_path" ]]; then
+            echo "error: decoded keystore is empty." >&2
+            exit 1
+          fi
+          echo "RUNNER_KEYSTORE_PATH=${ks_path}" >> "$GITHUB_ENV"
+
+      - name: Checkout dispatch commit with history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Compute nightly identity once
+        run: |
+          sha=$(git rev-parse HEAD)
+          if [[ "$sha" != "$GITHUB_SHA" ]]; then
+            echo "error: checked-out commit ($sha) does not match GITHUB_SHA ($GITHUB_SHA)" >&2
+            exit 1
+          fi
+          short_sha="${sha:0:7}"
+          stamp=$(date -u +%Y%m%d.%H%M)
+          version_name="nightly.${short_sha}.${stamp}"
+          version_code=$(( $(date -u +%s) / 60 ))
+          apk_name="runner-android-nightly.${short_sha}.${stamp}.apk"
+          echo "SOURCE_SHA=${sha}" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=${short_sha}" >> "$GITHUB_ENV"
+          echo "NIGHTLY_VERSION=${version_name}" >> "$GITHUB_ENV"
+          echo "APK_NAME=${apk_name}" >> "$GITHUB_ENV"
+          echo "RUNNER_RELEASE_CHANNEL=nightly" >> "$GITHUB_ENV"
+          echo "RUNNER_BUILD_STAMP=${stamp}" >> "$GITHUB_ENV"
+          echo "RUNNER_BUILD_SHA=${short_sha}" >> "$GITHUB_ENV"
+          echo "RUNNER_VERSION_NAME=${version_name}" >> "$GITHUB_ENV"
+          echo "RUNNER_VERSION_CODE=${version_code}" >> "$GITHUB_ENV"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android platform, build-tools, and NDK
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Set up Zig 0.17.1
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests
+        run: make test
+
+      - name: Build signed release APK
+        env:
+          RUNNER_KEYSTORE_PASSWORD: ${{ secrets.RUNNER_KEYSTORE_PASSWORD }}
+          RUNNER_KEY_ALIAS: ${{ secrets.RUNNER_KEY_ALIAS }}
+          RUNNER_KEY_PASSWORD: ${{ secrets.RUNNER_KEY_PASSWORD }}
+        run: make release
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/runner-release.keystore"
+
+      - name: Verify 16 KB page alignment and package nightly assets
+        run: |
+          apk_src="app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -s "$apk_src" ]]; then
+            echo "error: expected signed release APK at $apk_src" >&2
+            ls -la app/build/outputs/apk/release/ >&2 || true
+            exit 1
+          fi
+          bash scripts/verify-16k-apk.sh "$apk_src"
+          mkdir -p dist
+          cp "$apk_src" "dist/${APK_NAME}"
+          (cd dist && sha256sum "${APK_NAME}") > "${RUNNER_TEMP}/new-sum.txt"
+
+          release_json="${RUNNER_TEMP}/prev-nightly-release.json"
+          release_err="${RUNNER_TEMP}/prev-nightly-release.err"
+          release_exists="false"
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/nightly" >"$release_json" 2>"$release_err"; then
+            jq -e '.assets | type == "array"' "$release_json" >/dev/null
+            release_exists="true"
+          elif grep -q 'HTTP 404' "$release_err"; then
+            release_exists="false"
+          else
+            echo "error: failed to inspect existing nightly release:" >&2
+            cat "$release_err" >&2
+            exit 1
+          fi
+
+          retained_prior=""
+          prior_line=""
+          if [[ "$release_exists" == "true" ]]; then
+            uploaded_assets=$(jq -r '.assets[] | select(.state == "uploaded") | .name' "$release_json")
+            pattern='^runner-android-nightly\.[0-9a-fA-F]{7}\.([0-9]{8}\.[0-9]{4})\.apk$'
+            newer_uploaded_count=$(printf '%s\n' "$uploaded_assets" | while IFS= read -r name; do
+              if [[ "$name" != "$APK_NAME" && "$name" =~ $pattern && "${BASH_REMATCH[1]}" > "${RUNNER_BUILD_STAMP}" ]]; then
+                printf '%s\n' "$name"
+              fi
+            done | wc -l)
+            if (( newer_uploaded_count >= 2 )); then
+              echo "error: refusing to cut nightly ${APK_NAME}; ${newer_uploaded_count} uploaded nightly APKs already have newer stamps" >&2
+              exit 1
+            fi
+
+            retained_prior=$(printf '%s\n' "$uploaded_assets" | while IFS= read -r name; do
+              if [[ "$name" != "$APK_NAME" && "$name" =~ $pattern ]]; then
+                printf '%s\t%s\n' "${BASH_REMATCH[1]}" "$name"
+              fi
+            done | LC_ALL=C sort -r | sed -n '1p' | cut -f2-)
+
+            if [[ -n "$retained_prior" ]]; then
+              if printf '%s\n' "$uploaded_assets" | grep -Fxq "SHA256SUMS.txt"; then
+                gh release download nightly --pattern SHA256SUMS.txt --output "${RUNNER_TEMP}/prev-SHA256SUMS.txt" --clobber
+                prior_line=$(python3 - "$retained_prior" "${RUNNER_TEMP}/prev-SHA256SUMS.txt" <<'PY'
+          import re
+          import sys
+
+          target, path = sys.argv[1], sys.argv[2]
+          pat = re.compile(r"^([0-9a-fA-F]{64})[ \t]+\*?(.+)$")
+          with open(path, "r", encoding="utf-8", errors="replace") as f:
+              for raw in f:
+                  match = pat.match(raw.strip())
+                  if not match:
+                      continue
+                  digest = match.group(1).lower()
+                  name = match.group(2).strip()
+                  if name.startswith("./"):
+                      name = name[2:]
+                  if name == target:
+                      print(f"{digest}  {name}")
+                      break
+          PY
+                )
+              fi
+
+              if [[ -z "$prior_line" ]]; then
+                echo "Recovering missing SHA256SUMS.txt digest from retained prior APK ${retained_prior}..."
+                gh release download nightly --pattern "${retained_prior}" --output "${RUNNER_TEMP}/${retained_prior}" --clobber
+                if [[ ! -s "${RUNNER_TEMP}/${retained_prior}" ]]; then
+                  echo "error: downloaded retained prior APK ${retained_prior} is empty" >&2
+                  exit 1
+                fi
+                prior_line=$(cd "${RUNNER_TEMP}" && sha256sum "${retained_prior}" | awk '{printf "%s  %s", tolower($1), $2}')
+                rm -f "${RUNNER_TEMP}/${retained_prior}"
+              fi
+
+              prior_hash="${prior_line%% *}"
+              if [[ ! "$prior_hash" =~ ^[0-9a-f]{64}$ || "$prior_line" != "${prior_hash}  ${retained_prior}" ]]; then
+                echo "error: invalid checksum line for retained prior APK ${retained_prior}: ${prior_line}" >&2
+                exit 1
+              fi
+            fi
+          fi
+
+          {
+            cat "${RUNNER_TEMP}/new-sum.txt"
+            if [[ -n "$prior_line" ]]; then
+              printf '%s\n' "$prior_line"
+            fi
+          } > dist/SHA256SUMS.txt
+          echo "RETAINED_PRIOR_APK=${retained_prior}" >> "$GITHUB_ENV"
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload nightly workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: runner-android-${{ env.NIGHTLY_VERSION }}
+          path: dist/
+          if-no-files-found: error
+
+      - name: Compose release notes and move nightly tag
+        run: |
+          notes="${RUNNER_TEMP}/nightly-notes.md"
+          release=$(git describe --tags --match 'v*' --abbrev=0 "${SOURCE_SHA}" 2>/dev/null || true)
+          {
+            if [[ -z "$release" ]]; then
+              echo "## Changes in this nightly"
+              echo
+              echo "No official release tag is reachable from ${SHORT_SHA}."
+            else
+              echo "## Changes since ${release}"
+              echo
+              echo "This nightly is ${SHORT_SHA} (\`${NIGHTLY_VERSION}\`)."
+              echo
+              git log --no-merges --format='- %s (%h)' "${release}..${SOURCE_SHA}" > "${RUNNER_TEMP}/nightly-changes.txt"
+              total=$(wc -l < "${RUNNER_TEMP}/nightly-changes.txt")
+              if (( total == 0 )); then
+                echo "No commits since ${release}."
+              fi
+              head -n 100 "${RUNNER_TEMP}/nightly-changes.txt"
+              if (( total > 100 )); then
+                echo "- and $((total - 100)) more commits"
+              fi
+            fi
+            echo
+            cat scripts/nightly-release-notes.md
+          } > "$notes"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag --force --annotate nightly --message "Runner Android Nightly ${NIGHTLY_VERSION}" "${SOURCE_SHA}"
+          git push --force origin refs/tags/nightly
+
+      - name: Create or update rolling nightly prerelease
+        run: |
+          notes="${RUNNER_TEMP}/nightly-notes.md"
+          release_err="${RUNNER_TEMP}/nightly-upsert.err"
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/nightly" >/dev/null 2>"$release_err"; then
+            gh release edit nightly \
+              --target "${SOURCE_SHA}" \
+              --title "Runner Android Nightly" \
+              --notes-file "$notes" \
+              --prerelease \
+              --draft=false \
+              --latest=false
+          elif grep -q 'HTTP 404' "$release_err"; then
+            gh release create nightly \
+              --target "${SOURCE_SHA}" \
+              --title "Runner Android Nightly" \
+              --notes-file "$notes" \
+              --prerelease \
+              --draft=false \
+              --latest=false
+          else
+            echo "error: failed to inspect nightly release before create/edit:" >&2
+            cat "$release_err" >&2
+            exit 1
+          fi
+
+      - name: Upload nightly APK before SHA256SUMS.txt
+        run: |
+          gh release upload nightly "dist/${APK_NAME}" --clobber
+          gh release upload nightly "dist/SHA256SUMS.txt" --clobber
+
+      - name: Verify published nightly release before pruning
+        run: |
+          public_curl() {
+            curl --silent --show-error --fail --location --retry 5 --retry-delay 10 "$@"
+          }
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/nightly" | jq -e \
+            --arg apk "${APK_NAME}" \
+            --arg prior "${RETAINED_PRIOR_APK:-}" '
+            .prerelease == true and (.draft | not) and
+            ([.assets[] | select(.state == "uploaded") | .name] |
+              index($apk) != null and
+              index("SHA256SUMS.txt") != null and
+              ($prior == "" or index($prior) != null))'
+          public_curl --head "https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly/${APK_NAME}" >/dev/null
+          public_curl "https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly/SHA256SUMS.txt" --output "${RUNNER_TEMP}/public-SHA256SUMS.txt"
+          cmp "dist/SHA256SUMS.txt" "${RUNNER_TEMP}/public-SHA256SUMS.txt"
+
+          latest_http=$(curl --silent --show-error --output "${RUNNER_TEMP}/latest.json" --write-out '%{http_code}' \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest")
+          if [[ "$latest_http" == "200" ]]; then
+            latest_tag=$(jq -r '.tag_name // ""' "${RUNNER_TEMP}/latest.json")
+            if [[ "$latest_tag" == "nightly" ]]; then
+              echo "error: releases/latest unexpectedly points to nightly" >&2
+              exit 1
+            fi
+          elif [[ "$latest_http" != "404" ]]; then
+            echo "error: unexpected HTTP ${latest_http} querying releases/latest" >&2
+            cat "${RUNNER_TEMP}/latest.json" >&2 || true
+            exit 1
+          fi
+
+      - name: Prune older nightly APKs to newest two builds
+        run: |
+          release_json="${RUNNER_TEMP}/post-verify-nightly-release.json"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/nightly" >"$release_json"
+          jq -e '.assets | type == "array"' "$release_json" >/dev/null
+          pattern='^runner-android-nightly\.[0-9a-fA-F]{7}\.([0-9]{8}\.[0-9]{4})\.apk$'
+
+          uploaded_apks=$(jq -r '.assets[] | select(.state == "uploaded") | .name' "$release_json" | while IFS= read -r name; do
+            if [[ "$name" =~ $pattern ]]; then
+              printf '%s\t%s\n' "${BASH_REMATCH[1]}" "$name"
+            fi
+          done | LC_ALL=C sort -r)
+
+          retained_uploaded=$(printf '%s\n' "$uploaded_apks" | sed -n '1,2p' | cut -f2-)
+          if ! printf '%s\n' "$retained_uploaded" | grep -Fxq "${APK_NAME}"; then
+            echo "error: refusing to prune; newly uploaded nightly APK ${APK_NAME} is not in retained top 2" >&2
+            exit 1
+          fi
+          if [[ -n "${RETAINED_PRIOR_APK:-}" ]] && ! printf '%s\n' "$retained_uploaded" | grep -Fxq "${RETAINED_PRIOR_APK}"; then
+            echo "error: refusing to prune; manifest prior APK ${RETAINED_PRIOR_APK} is not in retained top 2" >&2
+            exit 1
+          fi
+
+          stale_uploaded=$(printf '%s\n' "$uploaded_apks" | sed -n '3,$p' | cut -f2-)
+          stale_incomplete=$(jq -r '.assets[] | select(.state != "uploaded") | .name' "$release_json" | while IFS= read -r name; do
+            if [[ "$name" != "${APK_NAME}" && "$name" =~ $pattern ]]; then
+              printf '%s\n' "$name"
+            fi
+          done)
+
+          while IFS= read -r name; do
+            [[ -z "$name" ]] || gh release delete-asset nightly "$name" --yes
+          done <<< "${stale_uploaded}"
+          while IFS= read -r name; do
+            [[ -z "$name" ]] || gh release delete-asset nightly "$name" --yes
+          done <<< "${stale_incomplete}"
+
+      - name: Report completed nightly publication
+        run: |
+          echo "Published Android nightly ${NIGHTLY_VERSION} (versionCode ${RUNNER_VERSION_CODE}) from ${SOURCE_SHA} to release nightly." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report incomplete nightly publication
+        if: failure() || cancelled()
+        run: |
+          echo "Incomplete Android nightly ${NIGHTLY_VERSION:-unknown} from ${SOURCE_SHA:-$GITHUB_SHA}. Pruning was skipped if upload or verification failed; inspect release nightly before another cut." >> "$GITHUB_STEP_SUMMARY"

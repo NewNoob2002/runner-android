@@ -185,6 +185,7 @@ fun RunnerShell(container: RunnerContainer) {
                     accountStore = container.accountStore,
                     hosts = container.hosts,
                     preferencesStore = container.preferencesStore,
+                    aboutSubtitle = updateState.settingsAboutSubtitle,
                     updateBadgeVersion = updateState.settingsBadgeVersion,
                     onBack = { router.popBack() },
                     onNavigate = { router.navigate(it) },

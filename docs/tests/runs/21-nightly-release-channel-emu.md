@@ -1,0 +1,40 @@
+# #21 Nightly release channel emulator QA
+
+## 2026-12-22 · Reviewed R2 candidate
+
+**Verdict:** Passed. NO REMAINING MUST-FIX QA ISSUES for the pre-merge emulator matrix. Publication and signed upgrade checks are listed below with their prerequisites.
+
+### Candidate and environment
+
+- Branch `feat/21-nightly-release-channel` at `5beba4c` with the frozen uncommitted R2 changes. The tracked patch SHA-256 is `6890740d6aa7e2c0f240e1568f20d64dac01118b8442a1f0eb3945d3ca9e976a`. The 20-file review manifest SHA-256 is `79bbb206db71057e0b89a4a55cc4c295a50e1dbd7ed426fee02c3146ed14101d`. The tracked diff and every manifest entry matched before and after live testing.
+- Tested the reviewer-approved binaries below with `adb -s <emulator-serial> install -r <apk>` and `adb -s <emulator-serial> shell am start -n com.wycstudios.runner.android/.MainActivity`. The debug downgrade used `install -r -d`. All four file checksums matched the handoff.
+- The operator reserved the screen and both API 37 AVDs. Native taps and screenshots used the disposable macOS emulator app bundles. `runner_phone` used 1080 × 2402 px and the closed `runner_fold` cover used 1080 × 1725 px at 420 dpi, approximately 412 × 915 dp and 412 × 657 dp. Narrow-width checks used 945 px at the same density and posture. The Fold cover was selected with `adb emu fold`. Both AVDs ran with read-only backing data and snapshots disabled.
+- The public Stable feed returned HTTP 200 with `v0.1.0` and its uploaded APK and checksum file. The public `releases/tags/nightly` API returned HTTP 404. Live checks used the real release service. Offline checks used airplane mode with Wi-Fi disabled. The app used Runner Light and Runner Dark at the default text size. No dev Runner host was required.
+- Screenshot filenames below are relative to `/tmp/runner-android-qa-21-nightly/`. The phone gear evidence is cropped to the control to exclude existing host information.
+
+| Frozen Debug APK | Display version and code | SHA-256 |
+| --- | --- | --- |
+| `app-debug-stable-0.1.0.apk` | `0.1.0 (1)` | `474b439e73584853a4710e8591f634fde14379673f06fc08d62a42fa7e741c40` |
+| `app-debug-stable-0.0.9.apk` | `0.0.9 (1)` | `d09441aea5fe860b213398c9566122787a2a3b3d4eb4ba6cd1402e705e1998af` |
+| `app-debug-nightly-stamped.apk` | `nightly.abc1234.20261222.1400 (29965800)` | `ee7ee7e1106bb1466e2f95606c3fa905f70eeb297463316adca22cb96f63c6c4` |
+| `app-debug-nightly-unstamped.apk` | `Nightly (dev)`, code `1` | `8057528b7cb88aab088aa5e0ed4045e3db483ab855e4a568ca6b1dec6a8a2458` |
+
+### Results
+
+| Check | Result | Observed behavior and evidence |
+| --- | --- | --- |
+| Stable Settings and About in both themes on both AVDs, at 412 and 360 dp | Passed | Settings showed `Runner v0.1.0`. About showed `0.1.0 (1)`, `Stable`, and `GitHub Releases` in the expected rows. Labels and values stayed clear of one another. See the `*-stable-settings.jpg` screenshots, `phone-412-light-stable-checked.jpg`, and the `*-stable-about.jpg` screenshots. |
+| Stable live and offline checks | Passed | On both AVDs, manual check against `v0.1.0` ended at **You're up to date · Checked just now**. Offline, About showed **Couldn't reach GitHub · Offline or rate-limited** and **Try again**. The phone's **Releases** action opened the public `/releases` listing, with the exact URL verified in the Custom Tab share preview. An online retry recovered on the Fold. See `phone-412-light-stable-checked.jpg`, `fold-412-light-stable-checked.jpg`, `phone-360-dark-stable-offline.jpg`, `fold-412-dark-stable-offline.jpg`, `phone-360-dark-stable-releases-url.jpg`, and `fold-360-light-stable-about.jpg`. |
+| Older Stable discovery, Skip, and Release notes | Passed | The older APK found `v0.1.0` on both AVDs. The Sessions gear had an accent dot, Settings About had a `v0.1.0` pill, and About exposed **Download update (v0.1.0)**, **Skip v0.1.0**, and **Release notes**. The controls fit in Runner Light and Dark. **Release notes** opened the individual `v0.1.0` release. **Skip** showed **Skipped · Dot hidden** and removed the Settings pill and Sessions dot. See `phone-360-light-older-gear.jpg`, `phone-360-dark-older-settings.jpg`, `phone-360-light-older-release-notes.jpg`, `phone-360-dark-older-skipped*.jpg`, `fold-360-light-older-about.jpg`, and `fold-412-dark-older-about.jpg`. |
+| Older Stable offline download fallback | Passed | With the `v0.1.0` offer visible, going offline and tapping **Download update (v0.1.0)** produced **Download failed · Network lost or interrupted**. **Releases** opened the repository release listing. Chrome showed the listing heading and release search field. The **Release notes** action earlier opened the individual release with a `Releases / v0.1.0` breadcrumb. See `phone-360-light-older-download-offline.jpg`, `phone-360-light-older-download-fallback.jpg`, and `phone-360-light-older-release-notes.jpg`. |
+| Older Stable online download and verification | Passed | On the Fold, the signed Stable APK downloaded and its SHA-256 verified. The app handed off to Android's source permission screen. Returning with permission off displayed **Runner 0.1.0 verified · Ready to install**. See `fold-360-light-older-downloading.jpg`, `fold-360-light-older-install-handoff.jpg`, and `fold-360-light-older-verified.jpg`. |
+| Stamped Nightly Settings and About in both themes on both AVDs, at 412 and 360 dp | Passed | Settings showed `Runner Nightly (abc1234)`. The installed pill `Nightly (abc1234)` fit beside `Runner Android` on one line. The details card showed `Nightly (abc1234)`, `20261222.1400 (29965800)`, `Nightly`, and `GitHub Releases` with legible separation between labels and values. See the `*-nightly-settings.jpg` and `*-nightly-about.jpg` screenshots. |
+| Stamped Nightly live and offline checks | Passed | Manual checks resolved the missing Nightly release to **You're up to date · Checked just now** on both AVDs. Offline checks reached Failed. **Releases** opened `/releases/tag/nightly`, verified in the browser share preview on both AVDs. Restoring connectivity and retrying on the phone reached Up to date. See `phone-360-dark-nightly-checked.jpg`, `fold-412-light-nightly-checked.jpg`, `phone-360-light-nightly-offline.jpg`, `fold-360-dark-nightly-offline.jpg`, `*-nightly-releases-url.jpg`, and `phone-412-light-nightly-about.jpg`. |
+| Unstamped Nightly safe manual check | Passed | The phone in Runner Dark at 412 dp and the Fold in Runner Light at 360 dp showed `Runner Nightly (dev)` in Settings. Tapping **Check for updates** while offline kept **You're up to date** without a release offer. See `phone-412-dark-unstamped-settings.jpg`, `phone-412-dark-unstamped-checked-offline.jpg`, `fold-360-light-unstamped-settings.jpg`, and `fold-360-light-unstamped-checked-offline.jpg`. |
+| Live Nightly offer, badge, download, and checksum | Blocked | The rolling prerelease was absent. The maintainer can exercise these paths after the first signed Nightly cut. |
+| Live publication, anonymous asset access, current checksum manifest after pruning, and Stable latest isolation after publication | Skipped | The mission reserves the live `nightly.yml` cut and release mutations for the maintainer after merge. |
+| Signed Stable ↔ Nightly in-place upgrade preserving app data | Skipped | The mission reserves signed physical-device validation for the maintainer via `make device`. The emulator channel switches used the reviewed Debug APKs. |
+
+On the phone, the first stamped Nightly launch following Stable displayed **Checked 3m ago** before the Nightly manual check. The current updater uses the saved check timestamp across the two channels. The first manual Nightly check refreshed it to **Checked just now**. See `phone-360-dark-nightly-about.jpg` and `phone-360-dark-nightly-checked.jpg`.
+
+Restored the test display overrides, connectivity, appearance mode, and Fold posture. Both disposable emulators stopped and both bundles were unregistered. ADB showed no devices after teardown. The required pre-merge emulator checks passed. The publication and device checks above remain with the maintainer.

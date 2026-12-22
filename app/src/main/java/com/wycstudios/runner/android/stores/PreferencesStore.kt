@@ -1,6 +1,7 @@
 package com.wycstudios.runner.android.stores
 
 import com.wycstudios.runner.android.models.RouteKind
+import com.wycstudios.runner.android.services.update.ReleaseChannel
 import com.wycstudios.runner.android.ui.theme.AppearanceMode
 import com.wycstudios.runner.android.ui.theme.RunnerThemes
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,7 @@ enum class TerminalTypingMode {
 
 @Serializable
 data class CachedUpdateRelease(
+    val channel: String = ReleaseChannel.Production.wireValue,
     val tagName: String,
     val htmlUrl: String,
     val apkAssetName: String,
@@ -73,23 +75,33 @@ data class AppPreferences(
     val notifyMissionFinished: Boolean = false,
     val lastUpdateCheckEpochMs: Long = 0L,
     val skippedUpdateVersion: String? = null,
+    val skippedUpdateChannel: String? = null,
     val cachedUpdateRelease: CachedUpdateRelease? = null,
 ) {
-    fun normalized(defaultDeviceName: String = "Android"): AppPreferences = copy(
-        deviceName = deviceName.trim().ifEmpty { defaultDeviceName }.take(64),
-        defaultRoutePriority = RouteKind.normalizePriority(defaultRoutePriority),
-        darkThemeId = RunnerThemes.darkById(darkThemeId).id,
-        lightThemeId = RunnerThemes.lightById(lightThemeId).id,
-        uiTextSizeSp = uiTextSizeSp.coerceIn(MIN_UI_TEXT_SIZE_SP, MAX_UI_TEXT_SIZE_SP),
-        terminalFontName = if (terminalFontName in SUPPORTED_TERMINAL_FONTS) terminalFontName else DEFAULT_TERMINAL_FONT,
-        terminalFontSizeSp = terminalFontSizeSp.coerceIn(MIN_TERMINAL_FONT_SIZE_SP, MAX_TERMINAL_FONT_SIZE_SP),
-        terminalLineHeight = normalizeLineHeight(terminalLineHeight),
-        agentKeyRow = normalizeKeyRow(agentKeyRow, DEFAULT_AGENT_KEY_ROW),
-        shellKeyRow = normalizeKeyRow(shellKeyRow, DEFAULT_SHELL_KEY_ROW),
-        idleAutoSleepMinutes = normalizeIdleAutoSleepMinutes(idleAutoSleepMinutes),
-        lastUpdateCheckEpochMs = lastUpdateCheckEpochMs.coerceAtLeast(0L),
-        skippedUpdateVersion = skippedUpdateVersion?.trim()?.takeIf { it.isNotEmpty() }?.take(32),
-    )
+    fun normalized(defaultDeviceName: String = "Android"): AppPreferences {
+        val normalizedSkippedVersion = skippedUpdateVersion?.trim()?.takeIf { it.isNotEmpty() }?.take(64)
+        val normalizedSkippedChannel = if (normalizedSkippedVersion == null) {
+            null
+        } else {
+            skippedUpdateChannel?.trim()?.takeIf { it.isNotEmpty() }?.take(32)
+        }
+        return copy(
+            deviceName = deviceName.trim().ifEmpty { defaultDeviceName }.take(64),
+            defaultRoutePriority = RouteKind.normalizePriority(defaultRoutePriority),
+            darkThemeId = RunnerThemes.darkById(darkThemeId).id,
+            lightThemeId = RunnerThemes.lightById(lightThemeId).id,
+            uiTextSizeSp = uiTextSizeSp.coerceIn(MIN_UI_TEXT_SIZE_SP, MAX_UI_TEXT_SIZE_SP),
+            terminalFontName = if (terminalFontName in SUPPORTED_TERMINAL_FONTS) terminalFontName else DEFAULT_TERMINAL_FONT,
+            terminalFontSizeSp = terminalFontSizeSp.coerceIn(MIN_TERMINAL_FONT_SIZE_SP, MAX_TERMINAL_FONT_SIZE_SP),
+            terminalLineHeight = normalizeLineHeight(terminalLineHeight),
+            agentKeyRow = normalizeKeyRow(agentKeyRow, DEFAULT_AGENT_KEY_ROW),
+            shellKeyRow = normalizeKeyRow(shellKeyRow, DEFAULT_SHELL_KEY_ROW),
+            idleAutoSleepMinutes = normalizeIdleAutoSleepMinutes(idleAutoSleepMinutes),
+            lastUpdateCheckEpochMs = lastUpdateCheckEpochMs.coerceAtLeast(0L),
+            skippedUpdateVersion = normalizedSkippedVersion,
+            skippedUpdateChannel = normalizedSkippedChannel,
+        )
+    }
 
     companion object {
         const val MIN_UI_TEXT_SIZE_SP: Int = 14
@@ -289,8 +301,17 @@ class PreferencesStore(
         it.copy(lastUpdateCheckEpochMs = epochMs.coerceAtLeast(0L))
     }
 
-    fun setSkippedUpdateVersion(version: String?) = update {
-        it.copy(skippedUpdateVersion = version?.trim()?.takeIf { v -> v.isNotEmpty() }?.take(32))
+    fun setSkippedUpdateVersion(version: String?, channel: String? = null) = update {
+        val normalizedVersion = version?.trim()?.takeIf { v -> v.isNotEmpty() }?.take(64)
+        val normalizedChannel = if (normalizedVersion == null) {
+            null
+        } else {
+            channel?.trim()?.takeIf { ch -> ch.isNotEmpty() }?.take(32)
+        }
+        it.copy(
+            skippedUpdateVersion = normalizedVersion,
+            skippedUpdateChannel = normalizedChannel,
+        )
     }
 
     fun recordUpdateCheckResult(epochMs: Long, cachedRelease: CachedUpdateRelease?) = update {
