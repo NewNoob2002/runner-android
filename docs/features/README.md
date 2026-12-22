@@ -6,4 +6,4 @@ A feature is filed as a GitHub issue with the `feature` skill, and its spec is w
 
 ## Active
 
-None yet — see [`../roadmap.md`](../roadmap.md) for the milestone sequence starting with M0 and M1.
+- [`19-github-releases-update-check.md`](./19-github-releases-update-check.md) — GitHub Releases app update checker, quiet Settings gear dot, `Settings → About` 8-state update card, in-app APK download with `SHA256SUMS.txt` verification, and native Android install confirmation ([issue #19](https://github.com/yicheng47/runner-android/issues/19)).

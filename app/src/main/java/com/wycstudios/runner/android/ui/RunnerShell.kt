@@ -39,6 +39,7 @@ fun RunnerShell(container: RunnerContainer) {
     val accountState by container.accountStore.state.collectAsState()
     val computers by container.hosts.computers.collectAsState()
     val prefs by container.preferencesStore.preferences.collectAsState()
+    val updateState by container.updateStore.state.collectAsState()
 
     val isSignedIn = accountState is AccountState.SignedIn
     val router = container.router
@@ -77,6 +78,7 @@ fun RunnerShell(container: RunnerContainer) {
                     router = router,
                     navState = navState,
                     isSignedIn = isSignedIn,
+                    showUpdateDot = updateState.showSettingsDot,
                 )
 
                 is Destination.QrScanner -> QrScannerScreen(
@@ -183,6 +185,7 @@ fun RunnerShell(container: RunnerContainer) {
                     accountStore = container.accountStore,
                     hosts = container.hosts,
                     preferencesStore = container.preferencesStore,
+                    updateBadgeVersion = updateState.settingsBadgeVersion,
                     onBack = { router.popBack() },
                     onNavigate = { router.navigate(it) },
                 )
@@ -260,6 +263,7 @@ fun RunnerShell(container: RunnerContainer) {
                 )
 
                 Destination.SettingsAbout -> SettingsAboutScreen(
+                    updateStore = container.updateStore,
                     onBack = { router.popBack() },
                 )
 

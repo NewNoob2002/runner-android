@@ -1,6 +1,8 @@
 package com.wycstudios.runner.android.ui.theme
 
+import androidx.compose.ui.graphics.compositeOver
 import com.wycstudios.runner.android.stores.AppPreferences
+import com.wycstudios.runner.android.stores.CachedUpdateRelease
 import com.wycstudios.runner.android.stores.PreferencesStore
 import com.wycstudios.runner.android.stores.TerminalCursorStyle
 import com.wycstudios.runner.android.stores.TerminalTypingMode
@@ -180,5 +182,81 @@ class ThemeAndPreferencesTest {
             assertEquals(cells[row * 5 + 1], cells[row * 5 + 3])
         }
         assertTrue(cells.any { it })
+    }
+
+    @Test
+    fun updatePreferencesPersistAndRemainBackwardCompatibleWithOlderJson() {
+        val legacyDir = tempFolder.newFolder("legacy-update-prefs")
+        File(legacyDir, PreferencesStore.FILE_NAME).writeText(
+            """{"deviceName":"Pixel 9","keepAliveEnabled":true}""",
+        )
+        val legacyStore = PreferencesStore(legacyDir, defaultDeviceName = "Android")
+        assertEquals(0L, legacyStore.current.lastUpdateCheckEpochMs)
+        assertEquals(null, legacyStore.current.skippedUpdateVersion)
+        assertEquals(null, legacyStore.current.cachedUpdateRelease)
+        assertTrue(legacyStore.current.keepAliveEnabled)
+
+        val cached = CachedUpdateRelease(
+            tagName = "v0.1.2",
+            htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/v0.1.2",
+            apkAssetName = "runner-android-v0.1.2.apk",
+            apkDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/v0.1.2/runner-android-v0.1.2.apk",
+            apkSizeBytes = 19_293_798L,
+            checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/v0.1.2/SHA256SUMS.txt",
+        )
+        legacyStore.recordUpdateCheckResult(epochMs = 1_766_000_000_000L, cachedRelease = cached)
+        legacyStore.setSkippedUpdateVersion(" 0.1.2 ")
+        val reloaded = PreferencesStore(legacyDir, defaultDeviceName = "Android")
+        assertEquals(1_766_000_000_000L, reloaded.current.lastUpdateCheckEpochMs)
+        assertEquals("0.1.2", reloaded.current.skippedUpdateVersion)
+        assertEquals(cached, reloaded.current.cachedUpdateRelease)
+
+        reloaded.setLastUpdateCheckEpochMs(-500L)
+        reloaded.setSkippedUpdateVersion("   ")
+        reloaded.clearCachedUpdateRelease()
+        val clamped = PreferencesStore(legacyDir, defaultDeviceName = "Android")
+        assertEquals(0L, clamped.current.lastUpdateCheckEpochMs)
+        assertEquals(null, clamped.current.skippedUpdateVersion)
+        assertEquals(null, clamped.current.cachedUpdateRelease)
+    }
+
+    @Test
+    fun updaterChromeMeetsWcagNormalTextContrastAcrossAllThemes() {
+        for (spec in RunnerThemes.ALL) {
+            val colors = RunnerColors(spec)
+            val pillBg = colors.accentTint.compositeOver(colors.panel)
+            assertTrue(
+                "${spec.id} CTA contrast < 4.5",
+                RunnerContrast.contrastRatio(colors.accentInk, colors.accentButtonBg) >= 4.5,
+            )
+            assertTrue(
+                "${spec.id} About badge contrast < 4.5",
+                RunnerContrast.contrastRatio(colors.accentText, pillBg) >= 4.5,
+            )
+            assertTrue(
+                "${spec.id} progress readout contrast < 4.5",
+                RunnerContrast.contrastRatio(colors.accentText, colors.panel) >= 4.5,
+            )
+            assertTrue(
+                "${spec.id} error status contrast < 4.5",
+                RunnerContrast.contrastRatio(colors.dangerText, colors.panel) >= 4.5,
+            )
+        }
+        for (spec in listOf(RunnerThemes.RunnerDark, RunnerThemes.RunnerLight)) {
+            val colors = RunnerColors(spec)
+            assertTrue(
+                "${spec.id} skipped caption contrast < 4.5",
+                RunnerContrast.contrastRatio(colors.fg2, colors.panel) >= 4.5,
+            )
+            assertTrue(
+                "${spec.id} releases button contrast < 4.5",
+                RunnerContrast.contrastRatio(colors.fg2, colors.bg) >= 4.5,
+            )
+        }
+        // Dark theme primary accent tokens remain untouched when already >= 4.5:1.
+        val dark = RunnerColors(RunnerThemes.RunnerDark)
+        assertEquals(dark.accent, dark.accentButtonBg)
+        assertEquals(dark.accent, dark.accentText)
+        assertEquals(dark.danger, dark.dangerText)
     }
 }

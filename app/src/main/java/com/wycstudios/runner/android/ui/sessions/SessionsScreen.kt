@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -106,6 +107,7 @@ fun SessionsScreen(
     router: AppRouter,
     navState: AppNavState,
     isSignedIn: Boolean,
+    showUpdateDot: Boolean = false,
 ) {
     val colors = RunnerThemeTokens.colors
     val context = LocalContext.current
@@ -641,6 +643,7 @@ fun SessionsScreen(
                 computerName = sessions.sessionsComputerName,
                 loading = sessions.isLoadingSessions,
                 connectionState = connectionState,
+                showUpdateDot = showUpdateDot,
                 onOpenHostSwitcher = {
                     if (activeComputer == null) {
                         router.navigate(Destination.QrScanner())
@@ -2076,6 +2079,7 @@ private fun FloatingSessionsBottomBar(
     computerName: String,
     loading: Boolean,
     connectionState: HostConnectionState,
+    showUpdateDot: Boolean,
     onOpenHostSwitcher: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -2185,22 +2189,34 @@ private fun FloatingSessionsBottomBar(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .shadow(elevation = if (colors.isLight) 6.dp else 0.dp, shape = CircleShape)
-                .clip(CircleShape)
-                .background(colors.panel)
-                .border(1.dp, colors.lineStrong, CircleShape)
-                .clickable(onClick = onOpenSettings),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = RunnerIcons.Settings,
-                contentDescription = "Settings",
-                tint = colors.fg,
-                modifier = Modifier.size(20.dp),
-            )
+        Box(modifier = Modifier.size(48.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .shadow(elevation = if (colors.isLight) 6.dp else 0.dp, shape = CircleShape)
+                    .clip(CircleShape)
+                    .background(colors.panel)
+                    .border(1.dp, colors.lineStrong, CircleShape)
+                    .clickable(onClick = onOpenSettings),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = RunnerIcons.Settings,
+                    contentDescription = if (showUpdateDot) "Settings, update available" else "Settings",
+                    tint = colors.fg,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            if (showUpdateDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = (-1).dp, y = 1.dp)
+                        .size(12.dp)
+                        .background(colors.accent, CircleShape)
+                        .border(2.5.dp, colors.bg, CircleShape),
+                )
+            }
         }
     }
 }

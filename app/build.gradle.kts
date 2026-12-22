@@ -32,6 +32,13 @@ val hasReleaseSigning = releaseStoreFile != null &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
 
+val enableGithubUpdater = System.getenv("RUNNER_ENABLE_GITHUB_UPDATER")
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?.toBooleanStrictOrNull()
+    ?: (project.findProperty("enableGithubUpdater") as? String)?.trim()?.toBooleanStrictOrNull()
+    ?: true
+
 android {
     namespace = "com.wycstudios.runner.android"
     compileSdk = 37
@@ -42,6 +49,7 @@ android {
         targetSdk = 37
         versionCode = System.getenv("RUNNER_VERSION_CODE")?.trim()?.toIntOrNull() ?: 1
         versionName = System.getenv("RUNNER_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "0.1.0"
+        buildConfigField("boolean", "ENABLE_GITHUB_UPDATER", enableGithubUpdater.toString())
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

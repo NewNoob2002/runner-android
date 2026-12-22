@@ -16,9 +16,13 @@ import com.wycstudios.runner.android.services.keepalive.NotificationDispatcher
 import com.wycstudios.runner.android.services.keystore.AndroidKeystoreSecretStore
 import com.wycstudios.runner.android.services.keystore.LocalComputerStore
 import com.wycstudios.runner.android.services.keystore.SecretStore
+import com.wycstudios.runner.android.services.update.AndroidApkInstaller
+import com.wycstudios.runner.android.services.update.ApkInstallHandler
+import com.wycstudios.runner.android.services.update.OkHttpUpdateHttpClient
 import com.wycstudios.runner.android.stores.AccountStore
 import com.wycstudios.runner.android.stores.Hosts
 import com.wycstudios.runner.android.stores.PreferencesStore
+import com.wycstudios.runner.android.stores.UpdateStore
 import com.wycstudios.runner.android.ui.launch.ColdLaunchCoverGate
 import com.wycstudios.runner.android.ui.navigation.AppRouter
 import com.wycstudios.runner.android.ui.permissions.LocalNetworkPermission
@@ -54,6 +58,8 @@ class RunnerContainer(
     val keepAliveController: KeepAliveController,
     val networkMonitor: NetworkMonitor,
     val notificationDispatcher: NotificationDispatcher,
+    val apkInstaller: ApkInstallHandler,
+    val updateStore: UpdateStore,
     private val coldLaunchCoverGate: ColdLaunchCoverGate = ColdLaunchCoverGate(),
 ) {
     fun consumeColdLaunchCover(hasSavedInstanceState: Boolean = false): Boolean =
@@ -118,6 +124,16 @@ class RunnerApp : Application() {
             preferencesStore = preferencesStore,
             router = router,
         )
+        val apkInstaller = AndroidApkInstaller(this)
+        val updateStore = UpdateStore(
+            preferencesStore = preferencesStore,
+            httpClient = OkHttpUpdateHttpClient(),
+            updatesDir = File(cacheDir, AndroidApkInstaller.UPDATES_CACHE_DIR),
+            scope = appScope,
+            enabled = BuildConfig.ENABLE_GITHUB_UPDATER,
+            installedVersionName = BuildConfig.VERSION_NAME,
+            canRequestPackageInstallsProvider = { apkInstaller.canRequestPackageInstalls() },
+        )
 
         container = RunnerContainer(
             appScope = appScope,
@@ -130,9 +146,11 @@ class RunnerApp : Application() {
             keepAliveController = keepAliveController,
             networkMonitor = networkMonitor,
             notificationDispatcher = notificationDispatcher,
+            apkInstaller = apkInstaller,
+            updateStore = updateStore,
         )
 
-        registerForegroundTracker(keepAliveController, notificationDispatcher)
+        registerForegroundTracker(keepAliveController, notificationDispatcher, updateStore)
         keepAliveController.start()
         notificationDispatcher.start()
         networkMonitor.start()
@@ -142,6 +160,7 @@ class RunnerApp : Application() {
     private fun registerForegroundTracker(
         keepAliveController: KeepAliveController,
         notificationDispatcher: NotificationDispatcher,
+        updateStore: UpdateStore,
     ) {
         val startedActivities = AtomicInteger(0)
         val resumedActivities = AtomicInteger(0)
@@ -151,6 +170,7 @@ class RunnerApp : Application() {
                 override fun onActivityStarted(activity: Activity) {
                     if (startedActivities.incrementAndGet() == 1) {
                         keepAliveController.onForegroundChanged(true)
+                        updateStore.maybeCheckOnForeground()
                     }
                 }
 

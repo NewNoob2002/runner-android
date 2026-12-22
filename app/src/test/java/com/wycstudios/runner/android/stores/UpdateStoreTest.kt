@@ -1,0 +1,627 @@
+package com.wycstudios.runner.android.stores
+
+import com.wycstudios.runner.android.services.update.InstallLaunchResult
+import com.wycstudios.runner.android.services.update.Sha256SumsParser
+import com.wycstudios.runner.android.services.update.UpdateHttpClient
+import com.wycstudios.runner.android.services.update.UpdateHttpResponse
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class UpdateStoreTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private class FakeUpdateHttpClient : UpdateHttpClient {
+        val latestCalls = AtomicInteger(0)
+        val checksumsCalls = AtomicInteger(0)
+        val downloadCalls = AtomicInteger(0)
+
+        var latestHandler: suspend (String, String) -> Result<UpdateHttpResponse> = { _, _ ->
+            Result.success(UpdateHttpResponse.NotFound())
+        }
+        var checksumsHandler: suspend (String, String, Long) -> Result<String> = { _, _, _ ->
+            Result.failure(IOException("checksums handler not configured"))
+        }
+        var downloadHandler: suspend (String, String, File, (Long, Long?) -> Unit) -> Result<Long> = { _, _, _, _ ->
+            Result.failure(IOException("download handler not configured"))
+        }
+
+        override suspend fun getLatestReleaseJson(url: String, userAgent: String): Result<UpdateHttpResponse> {
+            latestCalls.incrementAndGet()
+            return latestHandler(url, userAgent)
+        }
+
+        override suspend fun getTextAsset(url: String, userAgent: String, maxBytes: Long): Result<String> {
+            checksumsCalls.incrementAndGet()
+            return checksumsHandler(url, userAgent, maxBytes)
+        }
+
+        override suspend fun downloadFile(
+            url: String,
+            userAgent: String,
+            destination: File,
+            onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+        ): Result<Long> {
+            downloadCalls.incrementAndGet()
+            return downloadHandler(url, userAgent, destination, onProgress)
+        }
+    }
+
+    private fun releaseJson(
+        version: String,
+        apkSize: Long = 18_400_000L,
+        unsignedOnly: Boolean = false,
+    ): String {
+        val apkName = if (unsignedOnly) "runner-android-v$version-unsigned.apk" else "runner-android-v$version.apk"
+        return """
+            {
+              "tag_name": "v$version",
+              "draft": false,
+              "prerelease": false,
+              "html_url": "https://github.com/yicheng47/runner-android/releases/tag/v$version",
+              "assets": [
+                {
+                  "name": "$apkName",
+                  "size": $apkSize,
+                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/v$version/$apkName"
+                },
+                {
+                  "name": "SHA256SUMS.txt",
+                  "size": 96,
+                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/v$version/SHA256SUMS.txt"
+                }
+              ]
+            }
+        """.trimIndent()
+    }
+
+    private fun sha256Of(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString(separator = "") { b -> String.format(Locale.US, "%02x", b.toInt() and 0xFF) }
+
+    private fun TestScope.newStore(
+        http: FakeUpdateHttpClient,
+        prefsDir: File = tempFolder.newFolder(),
+        updatesDir: File = tempFolder.newFolder(),
+        installedVersion: String = "0.1.1",
+        enabled: Boolean = true,
+        clockMs: () -> Long = { 1_766_000_000_000L },
+        canInstall: () -> Boolean = { true },
+    ): Pair<UpdateStore, PreferencesStore> {
+        val prefs = PreferencesStore(prefsDir, defaultDeviceName = "Pixel 9")
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = UpdateStore(
+            preferencesStore = prefs,
+            httpClient = http,
+            updatesDir = updatesDir,
+            scope = backgroundScope,
+            enabled = enabled,
+            installedVersionName = installedVersion,
+            clockMs = clockMs,
+            ioDispatcher = dispatcher,
+            canRequestPackageInstallsProvider = canInstall,
+        )
+        return store to prefs
+    }
+
+    @Test
+    fun foregroundThrottleManualBypassAndErrorSurfacing() = runTest {
+        val now = AtomicLong(1_766_000_000_000L)
+        val http = FakeUpdateHttpClient()
+        val (store, prefs) = newStore(http, clockMs = { now.get() })
+
+        // Background offline fails silently and does not advance lastUpdateCheckEpochMs.
+        http.latestHandler = { _, _ -> Result.failure(IOException("offline")) }
+        store.maybeCheckOnForeground()?.join()
+        assertEquals(1, http.latestCalls.get())
+        assertEquals(UpdateStage.UpToDate, store.state.value.stage)
+        assertEquals(0L, prefs.current.lastUpdateCheckEpochMs)
+
+        // Background HTTP 403 rate-limit also fails silently.
+        http.latestHandler = { _, _ -> Result.success(UpdateHttpResponse.RateLimited(403)) }
+        store.maybeCheckOnForeground()?.join()
+        assertEquals(2, http.latestCalls.get())
+        assertEquals(UpdateStage.UpToDate, store.state.value.stage)
+        assertEquals(0L, prefs.current.lastUpdateCheckEpochMs)
+
+        // Manual check surfaces explicit failure and retry re-checks.
+        store.checkNow()?.join()
+        assertEquals(3, http.latestCalls.get())
+        val failed = store.state.value.stage as UpdateStage.Failed
+        assertNull(failed.failedRelease)
+        assertTrue(failed.message.contains("rate-limited", ignoreCase = true))
+
+        // Recovery via retry succeeds and records timestamp.
+        http.latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.1"))) }
+        store.retry()?.join()
+        assertEquals(4, http.latestCalls.get())
+        assertEquals(UpdateStage.UpToDate, store.state.value.stage)
+        assertEquals(now.get(), prefs.current.lastUpdateCheckEpochMs)
+        assertEquals(now.get(), store.state.value.lastCheckedEpochMs)
+
+        // Within 24 hours, foreground check is throttled.
+        now.addAndGet(UpdateStore.AUTO_CHECK_INTERVAL_MS - 60_000L)
+        assertNull(store.maybeCheckOnForeground())
+        assertEquals(4, http.latestCalls.get())
+
+        // Manual check bypasses the 24-hour throttle immediately.
+        val gate = CompletableDeferred<Unit>()
+        http.latestHandler = { _, _ ->
+            gate.await()
+            Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2")))
+        }
+        val manualJob = store.checkNow()!!
+        runCurrent()
+        assertEquals(UpdateStage.Checking, store.state.value.stage)
+        gate.complete(Unit)
+        manualJob.join()
+        assertEquals(5, http.latestCalls.get())
+        assertTrue(store.state.value.stage is UpdateStage.Available)
+        assertTrue(store.showSettingsDot)
+        assertEquals("v0.1.2", store.settingsBadgeVersion)
+
+        // After 24h, a background offline error preserves the last-known Available release silently.
+        now.addAndGet(UpdateStore.AUTO_CHECK_INTERVAL_MS + 1_000L)
+        http.latestHandler = { _, _ -> Result.failure(IOException("timeout")) }
+        store.maybeCheckOnForeground()?.join()
+        assertEquals(6, http.latestCalls.get())
+        assertTrue(store.state.value.stage is UpdateStage.Available)
+        assertTrue(store.showSettingsDot)
+    }
+
+    @Test
+    fun downloadProgressCancelChecksumVerifyMismatchAndDiscard() = runTest {
+        val updatesDir = tempFolder.newFolder("updates")
+        val http = FakeUpdateHttpClient()
+        val apkBytes = "valid-signed-apk-content-for-v0.1.2".toByteArray(Charsets.UTF_8)
+        val validSha = sha256Of(apkBytes)
+        http.latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2", apkSize = apkBytes.size.toLong()))) }
+
+        val (store, _) = newStore(http, updatesDir = updatesDir)
+        store.checkNow()?.join()
+        assertTrue(store.state.value.stage is UpdateStage.Available)
+
+        // 1. Download progress + cancel deletes .part and returns cleanly to Available.
+        val pauseDownload = CompletableDeferred<Unit>()
+        val startedDownload = CompletableDeferred<Unit>()
+        http.downloadHandler = { _, _, dest, onProgress ->
+            dest.writeBytes(apkBytes.copyOfRange(0, 10))
+            onProgress(10L, apkBytes.size.toLong())
+            startedDownload.complete(Unit)
+            pauseDownload.await()
+            Result.success(apkBytes.size.toLong())
+        }
+        val cancelJob = store.downloadUpdate()!!
+        startedDownload.await()
+        runCurrent()
+        val downloading = store.state.value.stage as UpdateStage.Downloading
+        assertEquals(10L, downloading.downloadedBytes)
+        assertEquals(apkBytes.size.toLong(), downloading.totalBytes)
+        val partFilesBeforeCancel = updatesDir.listFiles()?.filter { it.name.endsWith(".part") }.orEmpty()
+        assertEquals(1, partFilesBeforeCancel.size)
+
+        store.cancelDownload()
+        cancelJob.join()
+        val partFilesAfterCancel = updatesDir.listFiles()?.filter { it.name.endsWith(".part") }.orEmpty()
+        assertTrue("Cancelling download must delete .part file", partFilesAfterCancel.isEmpty())
+        assertTrue(store.state.value.stage is UpdateStage.Available)
+
+        // 2. Checksum mismatch deletes downloaded APK and transitions to Failed.
+        http.downloadHandler = { _, _, dest, onProgress ->
+            dest.writeBytes(apkBytes)
+            onProgress(apkBytes.size.toLong(), null) // also covers indeterminate totalBytes == null
+            Result.success(apkBytes.size.toLong())
+        }
+        http.checksumsHandler = { _, _, _ ->
+            Result.success("${"0".repeat(64)}  runner-android-v0.1.2.apk\n")
+        }
+        store.downloadUpdate()?.join()
+        val mismatchStage = store.state.value.stage as UpdateStage.Failed
+        assertEquals("Download failed · Checksum mismatch", mismatchStage.message)
+        assertNotNull(mismatchStage.failedRelease)
+        val finalApk = File(updatesDir, "runner-android-v0.1.2.apk")
+        assertFalse("Mismatched APK must be deleted immediately", finalApk.exists())
+
+        // 3. Retry with matching SHA-256 passes through Verifying -> ReadyToInstall and queues install request.
+        val verifyGate = CompletableDeferred<Unit>()
+        val enteredVerify = CompletableDeferred<Unit>()
+        http.checksumsHandler = { _, _, _ ->
+            enteredVerify.complete(Unit)
+            verifyGate.await()
+            Result.success("${validSha.uppercase()}  runner-android-v0.1.2.apk\n")
+        }
+        val retryJob = store.retry()!!
+        enteredVerify.await()
+        runCurrent()
+        assertTrue(store.state.value.stage is UpdateStage.Verifying)
+        verifyGate.complete(Unit)
+        retryJob.join()
+
+        val ready = store.state.value.stage as UpdateStage.ReadyToInstall
+        assertEquals(finalApk, ready.apkFile)
+        assertTrue(finalApk.isFile)
+        assertEquals(validSha, Sha256SumsParser.computeFileSha256Hex(finalApk))
+        assertEquals(finalApk, store.consumeInstallRequest())
+        assertNull(store.consumeInstallRequest())
+
+        // 4. Discard deletes verified APK and returns to Available.
+        store.discardDownloadedApk()
+        assertFalse(finalApk.exists())
+        assertTrue(store.state.value.stage is UpdateStage.Available)
+    }
+
+    @Test
+    fun skipPersistsAcrossRecreationHidesChromeAndReShowsForNewerVersion() = runTest {
+        val prefsDir = tempFolder.newFolder("skip-prefs")
+        val updatesDir = tempFolder.newFolder("skip-updates")
+        val http = FakeUpdateHttpClient()
+        http.latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2"))) }
+
+        val (firstStore, prefs) = newStore(http, prefsDir = prefsDir, updatesDir = updatesDir)
+        firstStore.checkNow()?.join()
+        assertTrue(firstStore.showSettingsDot)
+        assertEquals("v0.1.2", firstStore.settingsBadgeVersion)
+
+        firstStore.skipAvailableVersion()
+        assertEquals("0.1.2", prefs.current.skippedUpdateVersion)
+        assertTrue(firstStore.state.value.stage is UpdateStage.Skipped)
+        assertFalse(firstStore.showSettingsDot)
+        assertNull(firstStore.settingsBadgeVersion)
+
+        val (restartedStore, _) = newStore(http, prefsDir = prefsDir, updatesDir = updatesDir)
+        assertTrue(restartedStore.state.value.stage is UpdateStage.Skipped)
+        assertFalse(restartedStore.showSettingsDot)
+        assertNull(restartedStore.settingsBadgeVersion)
+        assertNull(restartedStore.maybeCheckOnForeground())
+
+        // Downloading a skipped version still works inside About; cancelling returns to Skipped.
+        val hold = CompletableDeferred<Unit>()
+        val began = CompletableDeferred<Unit>()
+        http.downloadHandler = { _, _, dest, _ ->
+            dest.writeBytes(byteArrayOf(1, 2, 3))
+            began.complete(Unit)
+            hold.await()
+            Result.success(3L)
+        }
+        val dlJob = restartedStore.downloadUpdate()!!
+        began.await()
+        runCurrent()
+        assertTrue(restartedStore.state.value.stage is UpdateStage.Downloading)
+        assertFalse(restartedStore.showSettingsDot)
+        assertNull(restartedStore.settingsBadgeVersion)
+        restartedStore.cancelDownload()
+        dlJob.join()
+        assertTrue(restartedStore.state.value.stage is UpdateStage.Skipped)
+
+        // Strictly newer v0.1.3 re-shows dot and About badge.
+        http.latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.3"))) }
+        restartedStore.checkNow()?.join()
+        assertTrue(restartedStore.state.value.stage is UpdateStage.Available)
+        assertTrue(restartedStore.showSettingsDot)
+        assertEquals("v0.1.3", restartedStore.settingsBadgeVersion)
+    }
+
+    @Test
+    fun startupCleansStaleFilesAndNeverInstallsUnverifiedCachedApkAfterProcessDeath() = runTest {
+        val updatesDir = tempFolder.newFolder("startup-cleanup")
+        val stalePart = File(updatesDir, "runner-android-v0.1.2.apk.part").apply { writeText("partial") }
+        val olderApk = File(updatesDir, "runner-android-v0.1.0.apk").apply { writeText("old") }
+        val sameApk = File(updatesDir, "runner-android-v0.1.1.apk").apply { writeText("same") }
+        val unsignedApk = File(updatesDir, "runner-android-v0.1.2-unsigned.apk").apply { writeText("unsigned") }
+        val unverifiedNewerApk = File(updatesDir, "runner-android-v0.1.2.apk").apply { writeText("tampered-from-prior-process") }
+
+        val http = FakeUpdateHttpClient()
+        http.latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2"))) }
+        val (store, _) = newStore(http, updatesDir = updatesDir, installedVersion = "0.1.1")
+
+        // Startup cleanup removed .part, <= installed APKs, and non-matching APKs.
+        assertFalse(stalePart.exists())
+        assertFalse(olderApk.exists())
+        assertFalse(sameApk.exists())
+        assertFalse(unsignedApk.exists())
+
+        // Pre-existing newer APK is NEVER promoted to ReadyToInstall or handed to installer.
+        assertTrue(unverifiedNewerApk.exists())
+        assertEquals(UpdateStage.UpToDate, store.state.value.stage)
+        store.installReadyApk()
+        store.onActivityResumed(canRequestPackageInstalls = true)
+        assertNull(store.consumeInstallRequest())
+
+        // Discovering v0.1.2 enters Available (not ReadyToInstall), requiring fresh download + SHA-256 check.
+        store.checkNow()?.join()
+        assertTrue(store.state.value.stage is UpdateStage.Available)
+        store.installReadyApk()
+        assertNull(store.consumeInstallRequest())
+    }
+
+    @Test
+    fun onResumeLaunchesVerifiedApkOnceAfterUnknownSourcesGrantWithoutRedownloading() = runTest {
+        val updatesDir = tempFolder.newFolder("resume-handoff")
+        val canInstall = AtomicBoolean(false)
+        val apkBytes = "verified-apk-for-resume-handoff".toByteArray(Charsets.UTF_8)
+        val sha = sha256Of(apkBytes)
+
+        val http = FakeUpdateHttpClient().apply {
+            latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2", apkSize = apkBytes.size.toLong()))) }
+            downloadHandler = { _, _, dest, onProgress ->
+                dest.writeBytes(apkBytes)
+                onProgress(apkBytes.size.toLong(), apkBytes.size.toLong())
+                Result.success(apkBytes.size.toLong())
+            }
+            checksumsHandler = { _, _, _ -> Result.success("$sha  runner-android-v0.1.2.apk\n") }
+        }
+
+        val (store, _) = newStore(http, updatesDir = updatesDir, canInstall = { canInstall.get() })
+        store.checkNow()?.join()
+        store.downloadUpdate()?.join()
+        assertEquals(1, http.downloadCalls.get())
+
+        // Initial automatic handoff opens Unknown App Sources Settings because permission is off.
+        val firstApk = store.consumeInstallRequest()
+        assertNotNull(firstApk)
+        store.onInstallLaunchResult(InstallLaunchResult.OpenedUnknownSourcesSettings)
+
+        // User backs out without enabling permission -> no install request, stays ReadyToInstall.
+        store.onActivityResumed()
+        assertNull(store.consumeInstallRequest())
+        assertTrue(store.state.value.stage is UpdateStage.ReadyToInstall)
+
+        // User taps Install update again -> opens settings -> enables permission -> ON_RESUME fires.
+        store.installReadyApk()
+        assertEquals(firstApk, store.consumeInstallRequest())
+        store.onInstallLaunchResult(InstallLaunchResult.OpenedUnknownSourcesSettings)
+
+        canInstall.set(true)
+        store.onActivityResumed()
+        val resumedApk = store.consumeInstallRequest()
+        assertEquals(firstApk, resumedApk)
+        assertEquals("Resume handoff must not re-download verified APK", 1, http.downloadCalls.get())
+
+        // Subsequent resume (e.g. user dismissed system install confirmation) does not loop.
+        store.onInstallLaunchResult(InstallLaunchResult.LaunchedInstaller)
+        store.onActivityResumed()
+        assertNull(store.consumeInstallRequest())
+    }
+
+    @Test
+    fun noArgResumeOnlyQueriesPermissionWhenEnabledAndAwaitingGrant() = runTest {
+        val updatesDir = tempFolder.newFolder("resume-provider-count")
+        val canInstall = AtomicBoolean(false)
+        val providerCalls = AtomicInteger(0)
+        val apkBytes = "verified-apk-for-provider-count".toByteArray(Charsets.UTF_8)
+        val sha = sha256Of(apkBytes)
+        val http = FakeUpdateHttpClient().apply {
+            latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2", apkSize = apkBytes.size.toLong()))) }
+            downloadHandler = { _, _, dest, onProgress ->
+                dest.writeBytes(apkBytes)
+                onProgress(apkBytes.size.toLong(), apkBytes.size.toLong())
+                Result.success(apkBytes.size.toLong())
+            }
+            checksumsHandler = { _, _, _ -> Result.success("$sha  runner-android-v0.1.2.apk\n") }
+        }
+        val (store, _) = newStore(
+            http = http,
+            updatesDir = updatesDir,
+            canInstall = {
+                providerCalls.incrementAndGet()
+                canInstall.get()
+            },
+        )
+
+        // Normal resumes without awaiting permission never query PackageManager.
+        store.onActivityResumed()
+        assertEquals(0, providerCalls.get())
+
+        store.checkNow()?.join()
+        store.downloadUpdate()?.join()
+        assertNotNull(store.consumeInstallRequest())
+        store.onActivityResumed()
+        assertEquals(0, providerCalls.get())
+
+        // After Opening Unknown Sources Settings, no-arg onActivityResumed queries provider exactly once.
+        store.onInstallLaunchResult(InstallLaunchResult.OpenedUnknownSourcesSettings)
+        canInstall.set(true)
+        store.onActivityResumed()
+        assertEquals(1, providerCalls.get())
+        assertNotNull(store.consumeInstallRequest())
+
+        // Subsequent resumes do not re-query provider.
+        store.onActivityResumed()
+        assertEquals(1, providerCalls.get())
+    }
+
+    @Test
+    fun restartWithin24HoursRestoresDiscoveredAndSkippedReleaseAndKeepsRollbacksQuiet() = runTest {
+        val now = AtomicLong(1_766_000_000_000L)
+        val prefsDir = tempFolder.newFolder("restart-24h-prefs")
+        val updatesDir = tempFolder.newFolder("restart-24h-updates")
+        val apkBytes = "direct-download-after-restart".toByteArray(Charsets.UTF_8)
+        val sha = sha256Of(apkBytes)
+
+        val http = FakeUpdateHttpClient().apply {
+            latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2", apkSize = apkBytes.size.toLong()))) }
+            downloadHandler = { _, _, dest, onProgress ->
+                dest.writeBytes(apkBytes)
+                onProgress(apkBytes.size.toLong(), apkBytes.size.toLong())
+                Result.success(apkBytes.size.toLong())
+            }
+            checksumsHandler = { _, _, _ -> Result.success("$sha  runner-android-v0.1.2.apk\n") }
+        }
+
+        // 1. Foreground discovery caches release metadata.
+        val (firstStore, _) = newStore(http, prefsDir = prefsDir, updatesDir = updatesDir, installedVersion = "0.1.0", clockMs = { now.get() })
+        firstStore.maybeCheckOnForeground()?.join()
+        assertEquals(1, http.latestCalls.get())
+        assertTrue(firstStore.state.value.stage is UpdateStage.Available)
+
+        // Leave an unverified APK on disk to confirm restart never trusts it.
+        File(updatesDir, "runner-android-v0.1.2.apk").writeText("unverified-pre-restart")
+
+        // 2. Restart inside 24h: restores Available without hitting network, allows direct Download.
+        now.addAndGet(5 * 60_000L)
+        val (restoredAvailable, _) = newStore(http, prefsDir = prefsDir, updatesDir = updatesDir, installedVersion = "0.1.0", clockMs = { now.get() })
+        assertTrue(restoredAvailable.state.value.stage is UpdateStage.Available)
+        assertTrue(restoredAvailable.showSettingsDot)
+        assertEquals("v0.1.2", restoredAvailable.settingsBadgeVersion)
+        assertNull(restoredAvailable.consumeInstallRequest())
+        assertNull(restoredAvailable.maybeCheckOnForeground())
+        assertEquals(1, http.latestCalls.get())
+
+        // 3. Skip v0.1.2, then restart inside 24h: restores Skipped with hidden chrome and working direct Download.
+        restoredAvailable.skipAvailableVersion()
+        now.addAndGet(5 * 60_000L)
+        val (restoredSkipped, _) = newStore(http, prefsDir = prefsDir, updatesDir = updatesDir, installedVersion = "0.1.0", clockMs = { now.get() })
+        assertTrue(restoredSkipped.state.value.stage is UpdateStage.Skipped)
+        assertFalse(restoredSkipped.showSettingsDot)
+        assertNull(restoredSkipped.settingsBadgeVersion)
+        assertNull(restoredSkipped.maybeCheckOnForeground())
+        assertEquals(1, http.latestCalls.get())
+
+        val directDownload = restoredSkipped.downloadUpdate()
+        assertNotNull("Direct download from restored Skipped release must work", directDownload)
+        directDownload!!.join()
+        assertTrue(restoredSkipped.state.value.stage is UpdateStage.ReadyToInstall)
+        assertEquals(1, http.downloadCalls.get())
+
+        // 4. Rollback below skipped version stays quiet (skipped 0.2.0, installed 0.1.0, latest 0.1.1).
+        val (rollbackStore, rollbackPrefs) = newStore(http, installedVersion = "0.1.0", clockMs = { now.get() })
+        rollbackPrefs.setSkippedUpdateVersion("0.2.0")
+        http.latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.1"))) }
+        rollbackStore.checkNow()?.join()
+        assertTrue(rollbackStore.state.value.stage is UpdateStage.Skipped)
+        assertFalse(rollbackStore.showSettingsDot)
+        assertNull(rollbackStore.settingsBadgeVersion)
+
+        // 5. Successful ineligible check clears cached release so subsequent restart starts UpToDate.
+        http.latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2", unsignedOnly = true))) }
+        restoredSkipped.checkNow()?.join()
+        assertEquals(UpdateStage.UpToDate, restoredSkipped.state.value.stage)
+        val (afterIneligibleRestart, _) = newStore(http, prefsDir = prefsDir, updatesDir = updatesDir, installedVersion = "0.1.0", clockMs = { now.get() })
+        assertEquals(UpdateStage.UpToDate, afterIneligibleRestart.state.value.stage)
+        assertFalse(afterIneligibleRestart.showSettingsDot)
+
+        // 6. Tampered cached release in preferences.json is ignored and cleared on startup.
+        val tamperedPrefsDir = tempFolder.newFolder("tampered-cache-prefs")
+        PreferencesStore(tamperedPrefsDir).recordUpdateCheckResult(
+            epochMs = now.get(),
+            cachedRelease = CachedUpdateRelease(
+                tagName = "v0.1.2",
+                htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/v0.1.2",
+                apkAssetName = "runner-android-v0.1.2.apk",
+                apkDownloadUrl = "https://evil.example.com/runner-android-v0.1.2.apk",
+                apkSizeBytes = 100L,
+                checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/v0.1.2/SHA256SUMS.txt",
+            ),
+        )
+        val (tamperedStore, tamperedPrefs) = newStore(http, prefsDir = tamperedPrefsDir, installedVersion = "0.1.0")
+        assertEquals(UpdateStage.UpToDate, tamperedStore.state.value.stage)
+        assertNull(tamperedPrefs.current.cachedUpdateRelease)
+    }
+
+    @Test
+    fun evictedApkDuringVerificationAndPreferencesIoErrorsFailSafelyWithoutUncaughtExceptions() = runTest {
+        val updatesDir = tempFolder.newFolder("evict-verify")
+        val apkBytes = "apk-to-be-evicted-mid-verify".toByteArray(Charsets.UTF_8)
+        val sha = sha256Of(apkBytes)
+        val finalApk = File(updatesDir, "runner-android-v0.1.2.apk")
+        var evictOnce = true
+
+        val http = FakeUpdateHttpClient().apply {
+            latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2", apkSize = apkBytes.size.toLong()))) }
+            downloadHandler = { _, _, dest, onProgress ->
+                dest.writeBytes(apkBytes)
+                onProgress(apkBytes.size.toLong(), apkBytes.size.toLong())
+                Result.success(apkBytes.size.toLong())
+            }
+            checksumsHandler = { _, _, _ ->
+                if (evictOnce) {
+                    evictOnce = false
+                    assertTrue(finalApk.delete())
+                }
+                Result.success("$sha  runner-android-v0.1.2.apk\n")
+            }
+        }
+
+        val (store, _) = newStore(http, updatesDir = updatesDir)
+        store.checkNow()?.join()
+
+        // Eviction during verification must transition cleanly to retryable Failed with no install request.
+        store.downloadUpdate()?.join()
+        val failed = store.state.value.stage as UpdateStage.Failed
+        assertNotNull(failed.failedRelease)
+        assertNull(store.consumeInstallRequest())
+
+        // Active job must be cleared so retry() immediately recovers and reaches ReadyToInstall.
+        store.retry()?.join()
+        assertTrue(store.state.value.stage is UpdateStage.ReadyToInstall)
+        assertEquals(finalApk, store.consumeInstallRequest())
+
+        // Read-only prefs directory (simulated via regular file in place of rootDir) must not crash silent check or skip.
+        val blockedPrefsRoot = File(tempFolder.root, "not-a-directory").apply { writeText("occupied") }
+        val (unwritableStore, _) = newStore(http, prefsDir = blockedPrefsRoot)
+        unwritableStore.maybeCheckOnForeground()?.join()
+        assertTrue(unwritableStore.state.value.stage is UpdateStage.Available)
+        unwritableStore.skipAvailableVersion()
+        assertTrue(unwritableStore.state.value.stage is UpdateStage.Skipped)
+        assertFalse(unwritableStore.showSettingsDot)
+        assertNull(unwritableStore.settingsBadgeVersion)
+    }
+
+    @Test
+    fun disabledUpdaterFlagIsCompleteNoOp() = runTest {
+        val updatesDir = tempFolder.newFolder("disabled-updates")
+        val existingPart = File(updatesDir, "runner-android-v0.1.2.apk.part").apply { writeText("keep") }
+        val http = FakeUpdateHttpClient()
+        val (store, prefs) = newStore(
+            http = http,
+            updatesDir = updatesDir,
+            enabled = false,
+            canInstall = { error("canRequestPackageInstallsProvider must never run when updater is disabled") },
+        )
+
+        assertFalse(store.state.value.enabled)
+        assertFalse(store.showSettingsDot)
+        assertNull(store.settingsBadgeVersion)
+        assertTrue(existingPart.exists())
+
+        assertNull(store.maybeCheckOnForeground())
+        assertNull(store.checkNow())
+        assertNull(store.downloadUpdate())
+        assertNull(store.retry())
+        store.cancelDownload()
+        store.skipAvailableVersion()
+        store.discardDownloadedApk()
+        store.installReadyApk()
+        store.onInstallLaunchResult(InstallLaunchResult.OpenedUnknownSourcesSettings)
+        store.onActivityResumed()
+        assertNull(store.consumeInstallRequest())
+
+        assertEquals(0, http.latestCalls.get())
+        assertEquals(0, http.checksumsCalls.get())
+        assertEquals(0, http.downloadCalls.get())
+        assertEquals(0L, prefs.current.lastUpdateCheckEpochMs)
+        assertNull(prefs.current.skippedUpdateVersion)
+    }
+}

@@ -1,8 +1,10 @@
 package com.wycstudios.runner.android.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlin.math.pow
 
 @Serializable
 enum class AppearanceMode {
@@ -671,4 +673,70 @@ data class RunnerColors(
     val info: Color = Color(spec.info),
     val avatarTileBg: Color = if (spec.isLight) Color(spec.fg).copy(alpha = 0.08f) else Color(spec.raised),
     val isLight: Boolean = spec.isLight,
+    val accentText: Color = RunnerContrast.ensureContrast(
+        color = if (spec.isLight) Color(spec.avatar.accent) else accent,
+        reference = accentTint.compositeOver(panel),
+        minRatio = 4.6,
+        darken = spec.isLight,
+    ),
+    val accentButtonBg: Color = RunnerContrast.ensureContrast(
+        color = if (spec.isLight) Color(spec.avatar.accent) else accent,
+        reference = accentInk,
+        minRatio = 4.6,
+        darken = RunnerContrast.relativeLuminance(accentInk) > 0.5,
+    ),
+    val dangerText: Color = RunnerContrast.ensureContrast(
+        color = danger,
+        reference = panel,
+        minRatio = 4.6,
+        darken = spec.isLight,
+    ),
 )
+
+internal object RunnerContrast {
+    fun relativeLuminance(color: Color): Double {
+        fun channel(v: Float): Double {
+            val c = v.toDouble().coerceIn(0.0, 1.0)
+            return if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * channel(color.red) + 0.7152 * channel(color.green) + 0.0722 * channel(color.blue)
+    }
+
+    fun contrastRatio(foreground: Color, background: Color): Double {
+        val fg = if (foreground.alpha < 1f) foreground.compositeOver(background) else foreground
+        val l1 = relativeLuminance(fg)
+        val l2 = relativeLuminance(background)
+        val hi = maxOf(l1, l2)
+        val lo = minOf(l1, l2)
+        return (hi + 0.05) / (lo + 0.05)
+    }
+
+    fun ensureContrast(
+        color: Color,
+        reference: Color,
+        minRatio: Double = 4.6,
+        darken: Boolean = relativeLuminance(reference) > 0.5,
+    ): Color {
+        if (contrastRatio(color, reference) >= minRatio) return color
+        var current = color
+        for (step in 0 until 24) {
+            current = if (darken) {
+                Color(
+                    red = (current.red * 0.92f).coerceIn(0f, 1f),
+                    green = (current.green * 0.92f).coerceIn(0f, 1f),
+                    blue = (current.blue * 0.92f).coerceIn(0f, 1f),
+                    alpha = 1f,
+                )
+            } else {
+                Color(
+                    red = (current.red + (1f - current.red) * 0.12f).coerceIn(0f, 1f),
+                    green = (current.green + (1f - current.green) * 0.12f).coerceIn(0f, 1f),
+                    blue = (current.blue + (1f - current.blue) * 0.12f).coerceIn(0f, 1f),
+                    alpha = 1f,
+                )
+            }
+            if (contrastRatio(current, reference) >= minRatio) return current
+        }
+        return current
+    }
+}

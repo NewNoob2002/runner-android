@@ -37,6 +37,17 @@ enum class TerminalTypingMode {
 }
 
 @Serializable
+data class CachedUpdateRelease(
+    val tagName: String,
+    val htmlUrl: String,
+    val apkAssetName: String,
+    val apkDownloadUrl: String,
+    val apkSizeBytes: Long = 0L,
+    val checksumsDownloadUrl: String,
+    val publishedAt: String? = null,
+)
+
+@Serializable
 data class AppPreferences(
     val deviceName: String = "Android",
     val defaultRoutePriority: List<RouteKind> = RouteKind.defaultPriority(),
@@ -60,6 +71,9 @@ data class AppPreferences(
     val notifyNeedsYou: Boolean = true,
     val notifyMissionAsk: Boolean = true,
     val notifyMissionFinished: Boolean = false,
+    val lastUpdateCheckEpochMs: Long = 0L,
+    val skippedUpdateVersion: String? = null,
+    val cachedUpdateRelease: CachedUpdateRelease? = null,
 ) {
     fun normalized(defaultDeviceName: String = "Android"): AppPreferences = copy(
         deviceName = deviceName.trim().ifEmpty { defaultDeviceName }.take(64),
@@ -73,6 +87,8 @@ data class AppPreferences(
         agentKeyRow = normalizeKeyRow(agentKeyRow, DEFAULT_AGENT_KEY_ROW),
         shellKeyRow = normalizeKeyRow(shellKeyRow, DEFAULT_SHELL_KEY_ROW),
         idleAutoSleepMinutes = normalizeIdleAutoSleepMinutes(idleAutoSleepMinutes),
+        lastUpdateCheckEpochMs = lastUpdateCheckEpochMs.coerceAtLeast(0L),
+        skippedUpdateVersion = skippedUpdateVersion?.trim()?.takeIf { it.isNotEmpty() }?.take(32),
     )
 
     companion object {
@@ -267,6 +283,25 @@ class PreferencesStore(
 
     fun setNotifyMissionFinished(enabled: Boolean) = update {
         it.copy(notifyMissionFinished = enabled)
+    }
+
+    fun setLastUpdateCheckEpochMs(epochMs: Long) = update {
+        it.copy(lastUpdateCheckEpochMs = epochMs.coerceAtLeast(0L))
+    }
+
+    fun setSkippedUpdateVersion(version: String?) = update {
+        it.copy(skippedUpdateVersion = version?.trim()?.takeIf { v -> v.isNotEmpty() }?.take(32))
+    }
+
+    fun recordUpdateCheckResult(epochMs: Long, cachedRelease: CachedUpdateRelease?) = update {
+        it.copy(
+            lastUpdateCheckEpochMs = epochMs.coerceAtLeast(0L),
+            cachedUpdateRelease = cachedRelease,
+        )
+    }
+
+    fun clearCachedUpdateRelease() = update {
+        it.copy(cachedUpdateRelease = null)
     }
 
     private fun update(transform: (AppPreferences) -> AppPreferences) = synchronized(lock) {
