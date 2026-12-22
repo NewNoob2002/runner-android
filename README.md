@@ -4,7 +4,7 @@ The native open-source Android companion to [Runner](https://github.com/yicheng4
 
 ## Current state
 
-[Download Runner Android](https://github.com/yicheng47/runner-android/releases/latest) for Android 12 or later on a 64-bit ARM or x86 device. Each release includes a signed APK and `SHA256SUMS.txt`. A development build signed with a different key cannot be updated in place with a release APK.
+[Download Runner Android](https://github.com/yicheng47/runner-android/releases/latest) for Android 12 or later on a 64-bit ARM or x86 device (or install rolling signed [Nightly](https://github.com/yicheng47/runner-android/releases/tag/nightly) builds from `main`). Each release includes a signed APK and `SHA256SUMS.txt`. Installed builds check GitHub Releases from **Settings → About** and verify `SHA256SUMS.txt` before handing off to Android's installer; a development build signed with a different key cannot be updated in place with a release APK.
 
 Pair directly over LAN or Tailscale, or sign in to Runner Hub for relay access. Browse sessions, type in live terminals, follow mission feeds and answer requests. Phones and foldable covers use a single pane. See the [roadmap](docs/roadmap.md) for unfolded layouts and [architecture](docs/arch/arch.md) for the app and terminal design.
 

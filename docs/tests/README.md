@@ -72,7 +72,9 @@ For same-phone return, use the official package with keep-alive off. Open the ve
 
 - Check cold launch in both system appearances. The launch cover should fade into the app and Sessions should show a skeleton only while awaiting its first snapshot. Refreshing an existing list should preserve its content.
 - Open an agent and a shell. In floating and docked layouts, tap **…**, verify the correct extra keys, hold and release each arrow, then restore the customized row. Confirm that **…** and the keyboard button respond independently. Check Shift+Tab and Ctrl+R against a live terminal.
+- In Live terminal mode with Gboard Chinese Pinyin active, compose and backspace within a Pinyin sequence, accept partial and full candidates, enter Chinese punctuation, and confirm English typing stays free of autocorrect while Draft handoff still works.
 - Compare displayed route latency with ping round trips after connecting. Lock and unlock the device, verify session recovery and check that an explicit disconnect stays disconnected. Test terminal control transfer, drafts, mission replies and notification navigation with an owned host.
+- On Stable and stamped Nightly builds in Runner Dark and Runner Light at `360 dp` and `412 dp`, verify Settings gear dot / About version pill discovery, Skip persistence, offline retry and Releases fallback, in-app APK download + `SHA256SUMS.txt` verification surviving navigation and fold transitions without dropping a live session, and Android install-source permission return. Reserve signed same-key in-place Stable ↔ Nightly upgrades for physical hardware (`make device`).
 
 ## Evidence
 

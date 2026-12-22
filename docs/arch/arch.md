@@ -1,6 +1,6 @@
 # Runner Android — Architecture
 
-> Runner Android v0.1.0 ships the Compact app. See [product direction](../product/vision.md) and [roadmap](../roadmap.md) for scope and delivery order.
+> Runner Android v0.1.1 ships the Compact app. See [product direction](../product/vision.md) and [roadmap](../roadmap.md) for scope and delivery order.
 
 ## 1. Native Android
 
@@ -26,7 +26,8 @@ A fold transition is the first test of these boundaries: open a terminal on the 
 | Layer | Owns | Target milestone |
 |---|---|---|
 | `ui/` (Compose + Material 3 Adaptive) | Single-pane Compact navigation, Onboarding/Pairing, Sessions (`Projects`/`Active`/`Crews`/`Roles`/Search), Mission Feed (Markdown + Asks), Terminal & Split Tabs, Computers Map & Route Switches, Settings; later Expanded foldable layouts | M2–M5 |
-| `stores/` (`AccountStore`, `Hosts`, `HostStore`, `PreferencesStore`) | Single-active-host connection reconciliation, bounded standby direct probes, per-host overview/status/catalog/feed/terminal projections, single-pass sidebar & search projections | M1–M2 |
+| `stores/` (`AccountStore`, `Hosts`, `HostStore`, `PreferencesStore`, `UpdateStore`) | Single-active-host connection reconciliation, bounded standby direct probes, per-host overview/status/catalog/feed/terminal projections, single-pass sidebar & search projections, channel-aware GitHub Releases update state | M1–M2, v0.1.1 |
+| `services/update/` | Build-baked release channel identity (`production`/`nightly`), GitHub Releases feed parsing, `SHA256SUMS.txt` verification, dedicated OkHttp downloader, and `FileProvider` APK install handoff | v0.1.1 |
 | `services/account/` | Optional Hub Connect-JSON device-code enrollment in Chrome Custom Tabs, polling, host directory, rollback-safe sign-out (`pendingSignOuts`) | M1–M2 |
 | `services/keystore/` | Android Keystore-backed non-backupable device credential and per-fingerprint X25519 keys, pinned host keys, atomic `paired-computers.json` metadata with `.bad` quarantine | M1 |
 | `services/channel/` + `models/companion/` | Companion v1 wire types (37 client tags, 12 host tags), CPace (`CPACE-RISTR255-SHA512`), `Noise_XXpsk3` (`pair` + `pairLink`), `Noise_IK`, 8-kind framing, 512 KiB/768 KiB credit-controlled records | M1 |
@@ -67,7 +68,7 @@ The [fixture importer](../../scripts/copy-companion-fixtures.py) pins [desktop r
 
 - **Activity recreation:** `MainActivity` declares `android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"`, and all connection/terminal state lives above the Activity so configuration changes or recreation never drop sockets, scrollback, or compose drafts.
 - **Debounced terminal resize:** `TerminalSession` debounces `viewport` resize requests (~200 ms) so hinge animations and soft-keyboard transitions send one settled grid instead of intermediate sizes.
-- **Terminal input:** Opens keyboard down in **Live** mode via a hidden IME-safe input proxy; **Draft** mode opens a multiline panel above the soft keyboard for CJK IMEs, dictation, and multi-line prompts (`Pastes as one block, then Return`). Renderer query replies are dropped so the host remains the sole responder to terminal queries.
+- **Terminal input:** Opens keyboard down in **Live** mode via a hidden IME-safe input proxy that supports direct CJK Pinyin composition alongside raw English typing (without autocorrect); **Draft** mode opens a multiline panel above the soft keyboard for multi-line prompts and dictation (`Pastes as one block, then Return`). Renderer query replies are dropped so the host remains the sole responder to terminal queries.
 - **More keys** replaces the customized terminal key row in place. Agents start with `/` and `@`, shells with Ctrl+R and `~`. Both continue with Shift+Tab, Left, Up, Down and Right. Holding an arrow repeats it. Tap More again to restore the customized row. A pending answer keeps its dedicated controls.
 - **Background keep-alive:** Opt-in `ConnectionForegroundService` keeps the open host channel warm across app switches, reacts to `ConnectivityManager` network handoffs, and posts local Android notifications when an agent needs input or a mission completes.
 
@@ -90,6 +91,8 @@ Release APKs package only `arm64-v8a` and `x86_64`, run unit tests, and verify 1
 Runner Android ships two build-baked release channels controlled by `BuildConfig.RELEASE_CHANNEL` (`production` default, or `nightly`) with no runtime channel switcher. Both channels share `applicationId = com.wycstudios.runner.android` and the release signing key so installing across channels preserves Android Keystore keys, `paired-computers.json`, `preferences.json`, notifications, and deep links. Both release workflows derive `versionCode` monotonically from UTC epoch minutes (`epoch_seconds / 60`) so Stable and Nightly builds compare cleanly across channels: upgrading from Stable to Nightly or from Nightly to a newer Stable works in place, while rolling back to an older Stable requires uninstalling first.
 
 `.github/workflows/release.yml` builds signed `runner-android-vX.Y.Z.apk` and `SHA256SUMS.txt` assets on `vX.Y.Z` tags for `releases/latest`; Stable installs check `releases/latest` every 24 hours and ignore drafts and prereleases. `.github/workflows/nightly.yml` (dispatched manually on `refs/heads/main`, or automatically by `.github/workflows/nightly-on-merge.yml` after a 10-minute merge quiet window that ignores doc-only changes and direct pushes) fails fast if signing secrets are missing, builds signed `runner-android-nightly.<short_sha>.<YYYYMMDD.HHMM>.apk` assets, updates the rolling `nightly` prerelease (`--prerelease --draft=false --latest=false`), uploads the APK before `SHA256SUMS.txt`, and verifies prerelease status, anonymous downloads, checksum parity, and `releases/latest` isolation before pruning older nightly APKs to the newest 2 builds. Stamped Nightly installs check `releases/tags/nightly` every 6 hours, require uploaded signed nightly assets with `SHA256SUMS.txt`, and scope cached metadata, skipped versions, and downloaded APK cleanup by channel; unstamped local Nightly builds stay safely up to date without false update offers.
+
+`UpdateStore` lives in the application-scoped `RunnerContainer` so downloads survive navigation, configuration changes, and fold transitions without interrupting active `HostClient` connections or `ConnectionForegroundService`. APKs stream to `.part` files inside `cache/updates/`, are verified in constant time against `SHA256SUMS.txt` before becoming installable, and hand off to Android's package installer via a cache-scoped `FileProvider` and `REQUEST_INSTALL_PACKAGES` (`Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` returns cleanly to Ready to install on `ON_RESUME`). The updater is gated behind `BuildConfig.ENABLE_GITHUB_UPDATER` (default `true`) so future store flavors can disable self-updating cleanly.
 
 ## 8. Repository boundaries
 

@@ -1,6 +1,6 @@
 # Runner Android roadmap
 
-Updated 2026-12-21. During the MVP this document sets the build order and tracks upstream prerequisites and foundation decisions. Features and bugs are tracked as GitHub issues via the `feature` and `bug` skills; detailed specs are written in [`features/`](features/README.md) when development starts.
+Updated 2026-12-22. During the MVP this document sets the build order and tracks upstream prerequisites and foundation decisions. Features and bugs are tracked as GitHub issues via the `feature` and `bug` skills; detailed specs are written in [`features/`](features/README.md) when development starts.
 
 Runner desktop (`yicheng47/runner`, public MIT) owns `runnerd`, direct listener, pairing, encryption, and companion protocol v1. The optional hosted relay service owns account enrollment, the host directory, and cloud relay fallback. This repository (`yicheng47/runner-android`, public AGPLv3) owns the native Kotlin + Jetpack Compose Android client, shipping single-pane Compact phones and foldable cover screens first, followed by unfolded foldable/tablet split layouts.
 
@@ -8,7 +8,7 @@ Runner desktop (`yicheng47/runner`, public MIT) owns `runnerd`, direct listener,
 
 ## Release status
 
-[Runner Android v0.1.0](https://github.com/yicheng47/runner-android/releases/tag/v0.1.0) is the first signed GitHub release. It includes the Compact single-pane client, direct and Hub routes, live terminals, Mission Feed, opt-in keep-alive and local notifications. The APK requires Android 12 or later and supports `arm64-v8a` and `x86_64`. The [Hub sign-in record](tests/runs/fix-hub-sign-in-return-emu.md) distinguishes the completed desktop approval check from the outstanding same-phone handoff.
+[Runner Android v0.1.1](https://github.com/yicheng47/runner-android/releases/tag/v0.1.1) is the current signed GitHub release, building on [v0.1.0](https://github.com/yicheng47/runner-android/releases/tag/v0.1.0) with in-app GitHub Releases updates and `SHA256SUMS.txt` verification, Live terminal CJK IME composition, and the rolling signed [Nightly](https://github.com/yicheng47/runner-android/releases/tag/nightly) release channel. The APK requires Android 12 or later and supports `arm64-v8a` and `x86_64`. Users on `v0.1.0` upgrade to `v0.1.1` manually once to receive in-app update checks. The [Hub sign-in record](tests/runs/fix-hub-sign-in-return-emu.md) distinguishes the completed desktop approval check from the outstanding same-phone handoff, and the [updater](tests/runs/19-github-releases-update-check-emu.md) and [Nightly](tests/runs/21-nightly-release-channel-emu.md) records retain signed physical-device upgrade checks with the maintainer.
 
 [Sending pictures](https://github.com/yicheng47/runner-android/issues/17) and the M5 unfolded layout remain follow-up work.
 
