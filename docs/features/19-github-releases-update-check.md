@@ -2,7 +2,7 @@
 
 - **Issue:** [yicheng47/runner-android#19](https://github.com/yicheng47/runner-android/issues/19)
 - **Target:** `v0.1.1` (users on `v0.1.0` upgrade manually once to receive the updater)
-- **Approved Pencil design:** `runner/android/specs/19-github-releases-update-check.pen` in `YeelinksCo/yeelinks_design` at commit `82c0e96`
+- **Approved Pencil design:** `runner/android/specs/19-github-releases-update-check.pen` in the project's private design repository at commit `82c0e96`
 
 ## Goal
 

@@ -1,6 +1,7 @@
 package com.wycstudios.runner.android.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wycstudios.runner.android.BuildConfig
@@ -49,6 +51,7 @@ fun SettingsIndexScreen(
     accountStore: AccountStore,
     hosts: Hosts,
     preferencesStore: PreferencesStore,
+    updateBadgeVersion: String? = null,
     onBack: () -> Unit,
     onNavigate: (Destination) -> Unit,
 ) {
@@ -185,6 +188,7 @@ fun SettingsIndexScreen(
                         icon = RunnerIcons.Info,
                         title = "About",
                         subtitle = "Runner ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        trailingBadge = updateBadgeVersion,
                         onClick = { onNavigate(Destination.SettingsAbout) },
                     )
                     RunnerDivider()
@@ -209,6 +213,7 @@ private fun SettingsNavRow(
     subtitle: String?,
     iconBg: Color = RunnerThemeTokens.colors.raised,
     iconTint: Color = RunnerThemeTokens.colors.fg,
+    trailingBadge: String? = null,
     onClick: () -> Unit,
 ) {
     val colors = RunnerThemeTokens.colors
@@ -243,6 +248,31 @@ private fun SettingsNavRow(
                 )
             }
         }
-        Icon(RunnerIcons.ChevronRight, null, tint = colors.fg3, modifier = Modifier.size(16.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (!trailingBadge.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.accentTint)
+                        .border(1.dp, colors.accentBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = trailingBadge,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = colors.accentText,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Icon(RunnerIcons.ChevronRight, null, tint = colors.fg3, modifier = Modifier.size(16.dp))
+        }
     }
 }

@@ -1,5 +1,6 @@
 package com.wycstudios.runner.android.ui.components
 
+import android.animation.ValueAnimator
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -531,20 +532,79 @@ object RunnerIcons {
         curveTo(15.3f, 20.7f, 10.4f, 20.7f, 7.36f, 17.64f)
         curveTo(4.3f, 14.6f, 4.3f, 9.7f, 7.36f, 6.64f)
     }
+
+    val Download: ImageVector = lucideIcon("Download") {
+        moveTo(21f, 15f); lineTo(21f, 19f)
+        curveTo(21f, 20.1f, 20.1f, 21f, 19f, 21f)
+        lineTo(5f, 21f)
+        curveTo(3.9f, 21f, 3f, 20.1f, 3f, 19f)
+        lineTo(3f, 15f)
+        moveTo(7f, 10f); lineTo(12f, 15f); lineTo(17f, 10f)
+        moveTo(12f, 15f); lineTo(12f, 3f)
+    }
+
+    val BellOff: ImageVector = lucideIcon("BellOff") {
+        moveTo(8.7f, 3f); curveTo(9.7f, 2.35f, 10.8f, 2f, 12f, 2f)
+        curveTo(15.3f, 2f, 18f, 4.7f, 18f, 8f); lineTo(18f, 12.3f)
+        moveTo(6.26f, 6.26f); curveTo(6.09f, 6.81f, 6f, 7.4f, 6f, 8f)
+        lineTo(6f, 15f); lineTo(3f, 18f); lineTo(18f, 18f)
+        moveTo(10f, 21f); curveTo(10.6f, 22f, 13.4f, 22f, 14f, 21f)
+        moveTo(2f, 2f); lineTo(22f, 22f)
+    }
+
+    val PackageCheck: ImageVector = lucideIcon("PackageCheck") {
+        moveTo(16f, 16f); lineTo(18f, 18f); lineTo(22f, 14f)
+        moveTo(21f, 10f); lineTo(21f, 8f)
+        curveTo(21f, 7.3f, 20.6f, 6.6f, 20f, 6.27f)
+        lineTo(13f, 2.27f)
+        curveTo(12.38f, 1.91f, 11.62f, 1.91f, 11f, 2.27f)
+        lineTo(4f, 6.27f)
+        curveTo(3.38f, 6.63f, 3f, 7.29f, 3f, 8f)
+        lineTo(3f, 16f)
+        curveTo(3f, 16.71f, 3.38f, 17.37f, 4f, 17.73f)
+        lineTo(11f, 21.73f)
+        curveTo(11.62f, 22.09f, 12.38f, 22.09f, 13f, 21.73f)
+        lineTo(15f, 20.58f)
+        moveTo(7.5f, 4.27f); lineTo(16.5f, 9.42f)
+        moveTo(3.29f, 7f); lineTo(12f, 12f); lineTo(20.71f, 7f)
+        moveTo(12f, 22f); lineTo(12f, 12f)
+    }
+
+    val Trash2: ImageVector = lucideIcon("Trash2") {
+        moveTo(3f, 6f); lineTo(21f, 6f)
+        moveTo(19f, 6f); lineTo(19f, 20f)
+        curveTo(19f, 21.1f, 18.1f, 22f, 17f, 22f)
+        lineTo(7f, 22f)
+        curveTo(5.9f, 22f, 5f, 21.1f, 5f, 20f)
+        lineTo(5f, 6f)
+        moveTo(8f, 6f); lineTo(8f, 4f)
+        curveTo(8f, 2.9f, 8.9f, 2f, 10f, 2f)
+        lineTo(14f, 2f)
+        curveTo(15.1f, 2f, 16f, 2.9f, 16f, 4f)
+        lineTo(16f, 6f)
+        moveTo(10f, 11f); lineTo(10f, 17f)
+        moveTo(14f, 11f); lineTo(14f, 17f)
+    }
 }
 
 @Composable
 fun RunnerBrandMark(
     modifier: Modifier = Modifier,
     size: Dp = 72.dp,
+    alwaysDarkTile: Boolean = false,
 ) {
     val colors = RunnerThemeTokens.colors
+    val shape = RoundedCornerShape(size * if (alwaysDarkTile) 0.25f else 0.26f)
+    val tileBg = if (alwaysDarkTile || !colors.isLight) Color(0xFF0E1015) else colors.panel
+    val chevronColor = if (alwaysDarkTile) Color(0xFF00FF9C) else colors.accent
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(size * 0.26f))
-            .background(if (colors.isLight) colors.panel else Color(0xFF0E1015))
-            .border(1.5.dp, colors.accentBorder, RoundedCornerShape(size * 0.26f)),
+            .clip(shape)
+            .background(tileBg)
+            .then(
+                if (alwaysDarkTile) Modifier else Modifier.border(1.5.dp, colors.accentBorder, shape),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.size(size * 0.56f)) {
@@ -558,9 +618,46 @@ fun RunnerBrandMark(
                     lineTo(w * (xStart + 0.24f), h * 0.5f)
                     lineTo(w * xStart, h * 0.78f)
                 }
-                drawPath(p, color = colors.accent.copy(alpha = alpha), style = stroke)
+                drawPath(p, color = chevronColor.copy(alpha = alpha), style = stroke)
             }
         }
+    }
+}
+
+@Composable
+fun AccentSpinner(
+    modifier: Modifier = Modifier,
+    size: Dp = 15.dp,
+    strokeWidth: Dp = 1.8.dp,
+    color: Color = RunnerThemeTokens.colors.accent,
+) {
+    val angle = if (ValueAnimator.areAnimatorsEnabled()) {
+        val transition = rememberInfiniteTransition(label = "accentSpinner")
+        val animated by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "accentSpinAngle",
+        )
+        animated
+    } else {
+        -90f
+    }
+    Canvas(modifier = modifier.size(size)) {
+        val pad = strokeWidth.toPx() * 0.7f
+        val arcSize = (this.size.minDimension - pad * 2f).coerceAtLeast(1f)
+        drawArc(
+            color = color,
+            startAngle = angle,
+            sweepAngle = 260f,
+            useCenter = false,
+            topLeft = Offset(pad, pad),
+            size = Size(arcSize, arcSize),
+            style = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round),
+        )
     }
 }
 

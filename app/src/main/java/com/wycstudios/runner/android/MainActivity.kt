@@ -17,12 +17,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.wycstudios.runner.android.services.keepalive.NotificationDeepLink
 import com.wycstudios.runner.android.ui.RunnerShell
 import com.wycstudios.runner.android.ui.launch.LaunchCoverSpec
 import com.wycstudios.runner.android.ui.launch.LaunchCoverView
 import com.wycstudios.runner.android.ui.theme.RunnerTheme
 import com.wycstudios.runner.android.ui.theme.RunnerThemes
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var wasStopped = false
@@ -37,6 +43,20 @@ class MainActivity : ComponentActivity() {
         val container = (application as RunnerApp).container
         if (savedInstanceState == null) {
             dispatchIncomingIntent(intent, container)
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                container.updateStore.state
+                    .map { it.pendingInstallRequest }
+                    .distinctUntilChanged()
+                    .collect { pending ->
+                        if (pending == null) return@collect
+                        val apkFile = container.updateStore.consumeInstallRequest() ?: return@collect
+                        val result = container.apkInstaller.requestInstall(apkFile)
+                        container.updateStore.onInstallLaunchResult(result)
+                    }
+            }
         }
 
         val initialSystemDark = isSystemInDarkMode()
@@ -111,7 +131,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        (application as RunnerApp).container.accountStore.onActivityResumed(wasStopped)
+        val container = (application as RunnerApp).container
+        container.accountStore.onActivityResumed(wasStopped)
+        container.updateStore.onActivityResumed()
         wasStopped = false
     }
 
