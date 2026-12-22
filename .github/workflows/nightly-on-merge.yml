@@ -16,7 +16,7 @@ jobs:
   dispatch:
     if: github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -39,9 +39,9 @@ jobs:
           done
           echo "eligible=true" >> "$GITHUB_OUTPUT"
 
-      - name: Wait for 20 quiet minutes
+      - name: Wait for 10 quiet minutes
         if: steps.merge.outputs.eligible == 'true'
-        run: sleep 1200
+        run: sleep 600
 
       - name: Read the latest main history
         if: steps.merge.outputs.eligible == 'true'

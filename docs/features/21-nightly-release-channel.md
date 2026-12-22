@@ -68,7 +68,7 @@ Automatic merge-triggered dispatcher mirroring desktop Runner's quiet-window beh
 - Trigger on `push` to `main` with `paths-ignore: ['docs/**', '**/*.md']`; permissions `actions: write` and `contents: read`; gate on `github.run_attempt == 1`.
 - Inspect commit parent count via the GitHub API and exit early on direct pushes (`parents < 2`); only merge commits schedule a nightly.
 - Cancel older `queued` or `in_progress` runs of `nightly-on-merge.yml` whose `run_number < GITHUB_RUN_NUMBER`.
-- Sleep 20 quiet minutes (`sleep 1200`), then check out `main` (`fetch-depth: 0`, sparse-checkout `.github/workflows`) and re-verify `git log -1 --format=%H --first-parent --merges -- . ':(exclude)docs/**' ':(exclude,glob)**/*.md'` still equals `$GITHUB_SHA`.
+- Sleep 10 quiet minutes (`sleep 600`), then check out `main` (`fetch-depth: 0`, sparse-checkout `.github/workflows`) and re-verify `git log -1 --format=%H --first-parent --merges -- . ':(exclude)docs/**' ':(exclude,glob)**/*.md'` still equals `$GITHUB_SHA`.
 - If still the latest eligible merge, run `gh workflow run nightly.yml --repo "$GITHUB_REPOSITORY" --ref main`.
 
 ### `.github/workflows/release.yml`

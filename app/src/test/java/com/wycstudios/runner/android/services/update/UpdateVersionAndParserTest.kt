@@ -466,7 +466,7 @@ class UpdateVersionAndParserTest {
         assertTrue("SHA256SUMS.txt upload must precede verification", uploadSumsIdx < verifyIdx)
         assertTrue("Verification must precede pruning", verifyIdx < pruneIdx)
 
-        // nightly-on-merge.yml contract: merge-only, docs ignore, cancel older runs, 20-min sleep, re-verify latest merge, dispatch nightly.yml.
+        // nightly-on-merge.yml contract: merge-only, docs ignore, cancel older runs, 10-min sleep, re-verify latest merge, dispatch nightly.yml.
         assertTrue(nightlyOnMergeYml.contains("paths-ignore:"))
         assertTrue(nightlyOnMergeYml.contains("'docs/**'"))
         assertTrue(nightlyOnMergeYml.contains("'**/*.md'"))
@@ -475,7 +475,7 @@ class UpdateVersionAndParserTest {
         assertTrue(nightlyOnMergeYml.contains("github.run_attempt == 1"))
         assertTrue(nightlyOnMergeYml.contains("-lt 2"))
         assertTrue(nightlyOnMergeYml.contains("for status in queued in_progress;"))
-        assertTrue(nightlyOnMergeYml.contains("sleep 1200"))
+        assertTrue(nightlyOnMergeYml.contains("sleep 600"))
         assertTrue(nightlyOnMergeYml.contains("git log -1 --format=%H --first-parent --merges"))
         assertTrue(nightlyOnMergeYml.contains("gh workflow run nightly.yml --repo \"\${GITHUB_REPOSITORY}\" --ref main"))
 
