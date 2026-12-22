@@ -52,6 +52,8 @@ interface UpdateHttpClient {
     companion object {
         const val LATEST_RELEASE_URL: String =
             "https://api.github.com/repos/yicheng47/runner-android/releases/latest"
+        const val NIGHTLY_RELEASE_URL: String =
+            "https://api.github.com/repos/yicheng47/runner-android/releases/tags/nightly"
         const val GITHUB_API_VERSION: String = "2022-11-28"
         const val MAX_API_RESPONSE_BYTES: Long = 512L * 1024L
         const val MAX_CHECKSUMS_BYTES: Long = Sha256SumsParser.MAX_CHECKSUMS_BYTES.toLong()

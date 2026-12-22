@@ -48,27 +48,22 @@ jobs:
       - name: Determine release version
         id: version
         run: |
-          version_code="1"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             tag="${GITHUB_REF#refs/tags/}"
             version="${tag#v}"
-            if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
-              major=$((10#${BASH_REMATCH[1]}))
-              minor=$((10#${BASH_REMATCH[2]}))
-              patch=$((10#${BASH_REMATCH[3]}))
-              computed=$((major * 10000 + minor * 100 + patch))
-              if (( computed < 1 )); then
-                computed=1
-              fi
-              version_code="${computed}"
-            fi
           else
             tag="v0.1.0-manual"
             version="0.1.0"
           fi
+          version_code=$(( $(date -u +%s) / 60 ))
+          build_stamp=$(date -u +%Y%m%d.%H%M)
+          build_sha=$(git rev-parse --short=7 HEAD)
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "RUNNER_VERSION_NAME=${version}" >> "$GITHUB_ENV"
           echo "RUNNER_VERSION_CODE=${version_code}" >> "$GITHUB_ENV"
+          echo "RUNNER_RELEASE_CHANNEL=production" >> "$GITHUB_ENV"
+          echo "RUNNER_BUILD_STAMP=${build_stamp}" >> "$GITHUB_ENV"
+          echo "RUNNER_BUILD_SHA=${build_sha}" >> "$GITHUB_ENV"
 
       - name: Configure optional release signing
         id: signing
