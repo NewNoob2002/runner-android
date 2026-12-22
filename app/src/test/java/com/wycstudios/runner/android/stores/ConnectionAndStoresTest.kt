@@ -68,6 +68,8 @@ import com.wycstudios.runner.android.services.keystore.AccountCredential
 import com.wycstudios.runner.android.services.keystore.LocalComputerStore
 import com.wycstudios.runner.android.services.keystore.PairedHostKeys
 import com.wycstudios.runner.android.services.keystore.RelayRef
+import com.wycstudios.runner.android.services.keystore.SecretStore
+import com.wycstudios.runner.android.services.keystore.SecretStoreUnavailableException
 import com.wycstudios.runner.android.terminal.Grid
 import com.wycstudios.runner.android.terminal.TerminalKey
 import com.wycstudios.runner.android.testsupport.FakeRunnerHost
@@ -80,6 +82,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -95,8 +98,10 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -179,7 +184,7 @@ class ConnectionAndStoresTest {
 
     private fun sessionsHosts(
         scope: CoroutineScope,
-        secrets: InMemorySecretStore,
+        secrets: SecretStore,
         account: AccountStore = AccountStore(secrets, AccountService(unusedHttp)),
         connect: suspend () -> WebSocketDialResult = { error("Unexpected dial") },
     ): Hosts {
@@ -415,6 +420,158 @@ class ConnectionAndStoresTest {
         runCurrent()
         assertTrue(hosts.sessions.value.isLoadingSessions)
         assertFalse(hosts.hostStoreFor(host.fingerprint).overviewLoadFailed.value)
+    }
+
+    @Test
+    fun relayPinRepairReusesTrustedKeyAndKeepsSavedRoutesAndPairingTime() = runTest {
+        val host = FakeRunnerHost(pairingPin = "123456")
+        val secrets = signedInSecrets()
+        val keys = pairKeysFor(host)
+        val trustedKey = host.allowedClientKeys.single()
+        secrets.putHostKeys(keys)
+        val local = LocalComputerStore(tempFolder.root)
+        local.upsertPaired(
+            host.fingerprint, "Studio", keys.pairedAt,
+            lan = DirectEndpoint("192.168.1.42", 41920),
+            tailscale = DirectEndpoint("studio.ts.net", 41920),
+        )
+        local.setRouteEnabled(host.fingerprint, RouteKind.Lan, enabled = false)
+        val before = local.get(host.fingerprint)!!
+        val hosts = sessionsHosts(backgroundScope, secrets) {
+            WebSocketDialResult.Connected(host.acceptConnection(backgroundScope), RELAY_CLIENT_SUBPROTOCOL)
+        }
+
+        hosts.pairWithRelayPin(host.fingerprint, "42", "123456").getOrThrow()
+
+        assertEquals(setOf(trustedKey), host.allowedClientKeys)
+        assertEquals(keys, secrets.getHostKeys(host.fingerprint))
+        val after = LocalComputerStore(tempFolder.root).get(host.fingerprint)!!
+        assertEquals(before.pairedAt, after.pairedAt)
+        assertEquals(before.lan, after.lan)
+        assertEquals(before.tailscale, after.tailscale)
+        assertEquals(before.routeOverride, after.routeOverride)
+        assertEquals(RouteKind.Relay, (hosts.activeHostClient()!!.state.value as HostConnectionState.Connected).route)
+
+        val secret = makePairingSecret()
+        host.pairingSecret = secret.value
+        hosts.pairWithLink(PairingLink(host.fingerprint, secret, tailscale = "studio.ts.net")).getOrThrow()
+        assertEquals(setOf(trustedKey), host.allowedClientKeys)
+        assertEquals(keys, secrets.getHostKeys(host.fingerprint))
+    }
+
+    @Test
+    fun relayPinRepairAfterUnknownDeviceRestoresTheSameIdentity() = runTest {
+        val host = FakeRunnerHost(pairingPin = "123456")
+        val secrets = signedInSecrets()
+        saveComputer(host, secrets)
+        val keys = secrets.getHostKeys(host.fingerprint)!!
+        val trustedKey = host.allowedClientKeys.single()
+        host.allowedClientKeys.clear()
+        host.rejectAllConnectsWith = ChannelReject.UnknownDevice
+        val hosts = sessionsHosts(backgroundScope, secrets) {
+            WebSocketDialResult.Connected(host.acceptConnection(backgroundScope), RELAY_CLIENT_SUBPROTOCOL)
+        }
+        assertTrue(hosts.openHost(host.fingerprint).isFailure)
+        assertTrue(hosts.activeHostClient()!!.state.value is HostConnectionState.Revoked)
+        assertEquals(keys, secrets.getHostKeys(host.fingerprint))
+
+        host.rejectAllConnectsWith = null
+        hosts.pairWithRelayPin(host.fingerprint, "42", "123456").getOrThrow()
+        assertEquals(setOf(trustedKey), host.allowedClientKeys)
+        assertEquals(keys, secrets.getHostKeys(host.fingerprint))
+        assertTrue(hosts.activeHostClient()!!.state.value is HostConnectionState.Connected)
+        hosts.openHost(null)
+        hosts.openHost(host.fingerprint).getOrThrow()
+    }
+
+    @Test
+    fun relayPinFirstPairingSavesAFreshKeyForThisHost() = runTest {
+        val secrets = signedInSecrets()
+        val other = FakeRunnerHost()
+        saveComputer(other, secrets)
+        val host = FakeRunnerHost(pairingPin = "123456")
+        val hosts = sessionsHosts(backgroundScope, secrets) {
+            WebSocketDialResult.Connected(host.acceptConnection(backgroundScope), RELAY_CLIENT_SUBPROTOCOL)
+        }
+        assertNull(secrets.getHostKeys(host.fingerprint))
+        hosts.pairWithRelayPin(host.fingerprint, "42", "123456").getOrThrow()
+        val saved = secrets.getHostKeys(host.fingerprint)!!.clientKeyPair()
+        assertEquals(Fingerprint.encodeKey(saved.publicKeyCopy()), host.allowedClientKeys.single())
+        saved.zeroize()
+        assertNotEquals(other.allowedClientKeys.single(), host.allowedClientKeys.single())
+    }
+
+    @Test
+    fun relayPinKeyReadFailureKeepsActiveClientAndDoesNotDial() = runTest {
+        val host = FakeRunnerHost(pairingPin = "123456")
+        val secrets = signedInSecrets()
+        saveComputer(host, secrets)
+        val saved = secrets.getHostKeys(host.fingerprint)!!
+        val unavailable = SecretStoreUnavailableException("Vault unavailable")
+        var failRead = false
+        val store = object : SecretStore by secrets {
+            override fun getHostKeys(fingerprint: String): PairedHostKeys? {
+                if (failRead) throw unavailable
+                return secrets.getHostKeys(fingerprint)
+            }
+        }
+        var dials = 0
+        val hosts = sessionsHosts(backgroundScope, store) {
+            dials++
+            WebSocketDialResult.Connected(host.acceptConnection(backgroundScope))
+        }
+        hosts.openHost(host.fingerprint).getOrThrow()
+        val active = hosts.activeHostClient()!!
+        failRead = true
+        assertSame(unavailable, hosts.pairWithRelayPin(host.fingerprint, "42", "123456").exceptionOrNull())
+        assertEquals(saved, secrets.getHostKeys(host.fingerprint))
+
+        failRead = false
+        val corrupt = saved.copy(clientPrivateKeyBase64 = "invalid")
+        secrets.putHostKeys(corrupt)
+        val link = PairingLink(host.fingerprint, makePairingSecret(), lan = "192.168.1.42")
+        assertTrue(hosts.pairWithRelayPin(host.fingerprint, "42", "123456").exceptionOrNull() is IllegalStateException)
+        assertTrue(hosts.pairWithLink(link).exceptionOrNull() is IllegalStateException)
+        assertEquals(corrupt, secrets.getHostKeys(host.fingerprint))
+        assertEquals(1, dials)
+        assertSame(active, hosts.activeHostClient())
+        assertTrue(active.state.value is HostConnectionState.Connected)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun failedAndCancelledRelayPinRepairKeepKeysAndRestoreActiveHost() = runTest {
+        val host = FakeRunnerHost()
+        val secrets = signedInSecrets()
+        saveComputer(host, secrets)
+        val saved = secrets.getHostKeys(host.fingerprint)!!
+        var pending: FakeWebSocketPair? = null
+        val hosts = sessionsHosts(backgroundScope, secrets) {
+            WebSocketDialResult.Connected(pending?.client ?: host.acceptConnection(backgroundScope))
+        }
+        hosts.openHost(host.fingerprint).getOrThrow()
+        assertTrue(hosts.pairWithRelayPin(host.fingerprint, "42", "123456").isFailure)
+        runCurrent()
+        assertEquals(saved, secrets.getHostKeys(host.fingerprint))
+        assertEquals(host.fingerprint, hosts.openSessionsHost.value)
+        assertTrue(hosts.activeHostClient()!!.state.value is HostConnectionState.Connected)
+
+        val socket = FakeWebSocketPair()
+        pending = socket
+        val pairing = async { hosts.pairWithRelayPin(host.fingerprint, "42", "123456") }
+        runCurrent()
+        assertTrue(socket.server.incoming.tryReceive().isSuccess)
+        pending = null
+        pairing.cancelAndJoin()
+        runCurrent()
+        assertTrue(socket.closed.get())
+        assertEquals(saved, secrets.getHostKeys(host.fingerprint))
+        assertEquals(host.fingerprint, hosts.openSessionsHost.value)
+        assertTrue(hosts.activeHostClient()!!.state.value is HostConnectionState.Connected)
+    }
+
+    private fun signedInSecrets() = InMemorySecretStore().apply {
+        putAccountCredential(AccountCredential("https://runner.example", "1", Secret("test")))
     }
 
     @Test

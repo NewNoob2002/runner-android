@@ -759,6 +759,20 @@ class Hosts(
         return result.map { }
     }
 
+    private fun loadPairingIdentity(fingerprint: String): Result<Pair<X25519KeyPair, String?>> {
+        val saved = try {
+            secretStore.getHostKeys(fingerprint)
+        } catch (err: SecretStoreException) {
+            return Result.failure(err)
+        }
+        val clientKeys = try {
+            saved?.clientKeyPair() ?: X25519KeyPair.generate()
+        } catch (err: IllegalStateException) {
+            return Result.failure(err)
+        }
+        return Result.success(clientKeys to saved?.pairedAt)
+    }
+
     /**
      * Pairs using a `runner://pair` QR code / link (`PairMode.Link`, `0x08`).
      * Enforces canonical account origin before ever attaching a Relay Bearer token: skips a
@@ -778,9 +792,7 @@ class Hosts(
             val targets = buildPairingTargetsFromLink(link).getOrElse { err ->
                 return@withLock Result.failure(err)
             }
-            val clientKeys = try {
-                secretStore.getHostKeys(link.fingerprint)?.clientKeyPair() ?: X25519KeyPair.generate()
-            } catch (err: SecretStoreException) {
+            val (clientKeys, previousPairedAt) = loadPairingIdentity(link.fingerprint).getOrElse { err ->
                 return@withLock Result.failure(err)
             }
             closeActiveClientLocked()
@@ -817,7 +829,7 @@ class Hosts(
                         fingerprint = paired.hostFingerprint,
                         clientPrivateKey = clientKeys.privateKeyCopy(),
                         hostPublicKey = paired.hostPublicKey,
-                        pairedAt = timestamp,
+                        pairedAt = previousPairedAt ?: timestamp,
                     )
                     try {
                         secretStore.putHostKeys(savedKeys)
@@ -836,7 +848,7 @@ class Hosts(
                     localStore.upsertPaired(
                         fingerprint = paired.hostFingerprint,
                         name = paired.welcome.name.ifBlank { link.name ?: paired.hostFingerprint },
-                        pairedAt = timestamp,
+                        pairedAt = savedKeys.pairedAt,
                         relay = relayRef,
                         lan = link.lanEndpoint(),
                         tailscale = link.tailscaleEndpoint(),
@@ -910,9 +922,11 @@ class Hosts(
                     )
                 }
             }
+            val (clientKeys, previousPairedAt) = loadPairingIdentity(fingerprint).getOrElse { err ->
+                return@withLock Result.failure(err)
+            }
             closeActiveClientLocked()
 
-            val clientKeys = X25519KeyPair.generate()
             val client = createClient(fingerprint)
             val store = hostStoreFor(fingerprint)
             store.bindClient(client)
@@ -949,7 +963,7 @@ class Hosts(
                         fingerprint = paired.hostFingerprint,
                         clientPrivateKey = clientKeys.privateKeyCopy(),
                         hostPublicKey = paired.hostPublicKey,
-                        pairedAt = timestamp,
+                        pairedAt = previousPairedAt ?: timestamp,
                     )
                     try {
                         secretStore.putHostKeys(savedKeys)
@@ -962,7 +976,7 @@ class Hosts(
                     localStore.upsertPaired(
                         fingerprint = paired.hostFingerprint,
                         name = paired.welcome.name.ifBlank { displayName ?: paired.hostFingerprint },
-                        pairedAt = timestamp,
+                        pairedAt = savedKeys.pairedAt,
                         relay = RelayRef(hostId = relayHostId, origin = canonicalAccountOrigin),
                         lastSeenAt = timestamp,
                     )
