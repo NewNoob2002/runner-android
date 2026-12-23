@@ -20,7 +20,7 @@ Build a native Android app. Kotlin and Jetpack Compose own the app, UI, navigati
 
 - Native Android in Kotlin with Jetpack Compose, Material 3, and Material 3 Adaptive (`WindowSizeClass` / `ListDetailPaneScaffold`) plus `androidx.window` for foldable posture and hinge geometry.
 - Android Gradle Plugin 9 (built-in Kotlin), Gradle Kotlin DSL, and `gradle/libs.versions.toml` as the single dependency source of truth.
-- `minSdk = 31` (Android 12+), `compileSdk = 37`, `targetSdk = 37`, `applicationId = com.wycstudios.runner.android`.
+- `minSdk = 31` (Android 12+), `compileSdk = 37`, `targetSdk = 37`, `applicationId = com.newnoob.runnergt.android` (Kotlin `namespace` remains `com.wycstudios.runner.android`).
 - Dark-first UI matching Runner's desktop and mobile palettes (`#1C1D23` canvas/terminal, `#24262D` panels, `#DCDCE0` foreground, `#00FF9C` accent, plus 12 paired dark/light app and terminal themes including Runner Light `#E2E4E9` / `#ECE7DF`).
 - Keep runtime dependencies FOSS-friendly (e.g., CameraX + ZXing for QR pairing instead of Google Play Services ML Kit) so open-source builds and non-GMS devices work cleanly.
 

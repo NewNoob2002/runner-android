@@ -686,6 +686,129 @@ class UpdateVersionAndParserTest {
     }
 
     @Test
+    fun preInstallHandoffVerifiesOffMainThreadAndBlocksSettingsOrInstallerOnFailure() = runBlocking {
+        val updatesRoot = tempFolder.newFolder("handoff-updates")
+        val apkFile = File(updatesRoot, "runner-gt-android-v0.1.2.apk").apply { writeText("apk") }
+        val outsideApk = File(tempFolder.root, "outside.apk").apply { writeText("outside") }
+        val callerThread = Thread.currentThread()
+
+        // 1. Package/signature mismatch returns VerificationFailed and never checks permission, opens Settings, or launches installer.
+        for (failure in listOf(
+            ApkVerificationResult.PackageNameMismatch("com.newnoob.runnergt.android", "com.wycstudios.runner.android"),
+            ApkVerificationResult.SignatureMismatch,
+            ApkVerificationResult.InvalidApk("corrupt"),
+        )) {
+            var verifyCalls = 0
+            var verifyThread: Thread? = null
+            var canInstallCalls = 0
+            var settingsCalls = 0
+            var installerCalls = 0
+            val result = verifyAndLaunchInstall(
+                updatesRoot = updatesRoot,
+                apkFile = apkFile,
+                apkPackageVerifier = {
+                    verifyCalls++
+                    verifyThread = Thread.currentThread()
+                    failure
+                },
+                ioDispatcher = Dispatchers.IO,
+                canRequestPackageInstalls = {
+                    canInstallCalls++
+                    true
+                },
+                openUnknownSourcesSettings = {
+                    settingsCalls++
+                    true
+                },
+                launchInstaller = {
+                    installerCalls++
+                    true
+                },
+            )
+            assertEquals("Expected VerificationFailed for $failure", InstallLaunchResult.VerificationFailed, result)
+            assertEquals(1, verifyCalls)
+            assertTrue("Expected verifier to run off caller thread", verifyThread != null && verifyThread != callerThread)
+            assertEquals(0, canInstallCalls)
+            assertEquals(0, settingsCalls)
+            assertEquals(0, installerCalls)
+        }
+
+        // 2. APK outside updatesRoot fails before running verifier or opening Settings/installer.
+        var outsideVerifyCalls = 0
+        var outsideSettingsCalls = 0
+        var outsideInstallerCalls = 0
+        val outsideResult = verifyAndLaunchInstall(
+            updatesRoot = updatesRoot,
+            apkFile = outsideApk,
+            apkPackageVerifier = {
+                outsideVerifyCalls++
+                ApkVerificationResult.Verified
+            },
+            ioDispatcher = Dispatchers.IO,
+            canRequestPackageInstalls = { true },
+            openUnknownSourcesSettings = {
+                outsideSettingsCalls++
+                true
+            },
+            launchInstaller = {
+                outsideInstallerCalls++
+                true
+            },
+        )
+        assertEquals(InstallLaunchResult.Failed, outsideResult)
+        assertEquals(0, outsideVerifyCalls)
+        assertEquals(0, outsideSettingsCalls)
+        assertEquals(0, outsideInstallerCalls)
+
+        // 3. Verified APK runs verify on IO and returns to caller thread for permission/settings/installer launch.
+        var settingsOpened = 0
+        var settingsThread: Thread? = null
+        var launchedFile: File? = null
+        var installerThread: Thread? = null
+        val settingsResult = verifyAndLaunchInstall(
+            updatesRoot = updatesRoot,
+            apkFile = apkFile,
+            apkPackageVerifier = { ApkVerificationResult.Verified },
+            ioDispatcher = Dispatchers.IO,
+            canRequestPackageInstalls = { false },
+            openUnknownSourcesSettings = {
+                settingsOpened++
+                settingsThread = Thread.currentThread()
+                true
+            },
+            launchInstaller = {
+                launchedFile = it
+                true
+            },
+        )
+        assertEquals(InstallLaunchResult.OpenedUnknownSourcesSettings, settingsResult)
+        assertEquals(1, settingsOpened)
+        assertEquals(callerThread, settingsThread)
+        assertNull(launchedFile)
+
+        val launchResult = verifyAndLaunchInstall(
+            updatesRoot = updatesRoot,
+            apkFile = apkFile,
+            apkPackageVerifier = { ApkVerificationResult.Verified },
+            ioDispatcher = Dispatchers.IO,
+            canRequestPackageInstalls = { true },
+            openUnknownSourcesSettings = {
+                settingsOpened++
+                true
+            },
+            launchInstaller = {
+                launchedFile = it
+                installerThread = Thread.currentThread()
+                true
+            },
+        )
+        assertEquals(InstallLaunchResult.LaunchedInstaller, launchResult)
+        assertEquals(1, settingsOpened)
+        assertEquals(apkFile.canonicalFile, launchedFile)
+        assertEquals(callerThread, installerThread)
+    }
+
+    @Test
     fun sha256SumsParsingConstantTimeCompareAndSizeLimit() {
         val sampleFile = File(tempFolder.root, "runner-gt-android-v0.1.2.apk")
         sampleFile.writeBytes("runner-signed-apk-bytes".toByteArray(Charsets.UTF_8))

@@ -57,11 +57,11 @@ jobs:
           echo "eligible=true" >> "$GITHUB_OUTPUT"
 
       - name: Wait for 10 quiet minutes
-        if: steps.signing.outputs.configured == 'true' && steps.merge.outputs.eligible == 'true'
+        if: steps.merge.outputs.eligible == 'true'
         run: sleep 600
 
       - name: Read the latest main history
-        if: steps.signing.outputs.configured == 'true' && steps.merge.outputs.eligible == 'true'
+        if: steps.merge.outputs.eligible == 'true'
         uses: actions/checkout@v4
         with:
           ref: main
@@ -69,7 +69,7 @@ jobs:
           sparse-checkout: .github/workflows
 
       - name: Dispatch only for the latest eligible merge
-        if: steps.signing.outputs.configured == 'true' && steps.merge.outputs.eligible == 'true'
+        if: steps.merge.outputs.eligible == 'true'
         run: |
           latest=$(git log -1 --format=%H --first-parent --merges -- . ':(exclude)docs/**' ':(exclude,glob)**/*.md')
           if [[ "$latest" != "$GITHUB_SHA" ]]; then

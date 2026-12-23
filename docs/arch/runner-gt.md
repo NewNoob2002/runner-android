@@ -96,8 +96,8 @@ keyPassword=YOUR_KEY_PASSWORD
 在发布前先在本地使用 JDK 21 与 Android SDK 跑通构建、单测、Lint、16 KB 对齐与 APK 元数据检查：
 
 ```sh
-export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
-export ANDROID_HOME=/home/gtc/Android/Sdk
+export JAVA_HOME="${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 
 ./gradlew --max-workers=4 :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 bash scripts/verify-16k-apk.sh app/build/outputs/apk/debug/app-debug.apk

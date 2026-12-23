@@ -86,6 +86,8 @@ Use Ghostty VT (`libghostty-vt`, MIT, `arm64-v8a` + `x86_64`, 16 KB ELF page-ali
 
 ### APK distribution
 
+For Runner GT's fork-specific `applicationId`, release repository, APK filenames, and pre-install package/signature verification, see [Runner GT Fork Guide](./runner-gt.md).
+
 Release APKs package only `arm64-v8a` and `x86_64`, run unit tests, and verify 16 KB ELF and ZIP alignment with `scripts/verify-16k-apk.sh`. Public builds use the durable release signing key; verify the published APK certificate and `SHA256SUMS.txt` digest before recommending installation.
 
 Runner Android ships two build-baked release channels controlled by `BuildConfig.RELEASE_CHANNEL` (`production` default, or `nightly`) with no runtime channel switcher. Both channels share `applicationId = com.wycstudios.runner.android` and the release signing key so installing across channels preserves Android Keystore keys, `paired-computers.json`, `preferences.json`, notifications, and deep links. Both release workflows derive `versionCode` monotonically from UTC epoch minutes (`epoch_seconds / 60`) so Stable and Nightly builds compare cleanly across channels: upgrading from Stable to Nightly or from Nightly to a newer Stable works in place, while rolling back to an older Stable requires uninstalling first.

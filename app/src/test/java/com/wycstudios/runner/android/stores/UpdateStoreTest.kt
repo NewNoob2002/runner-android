@@ -1089,4 +1089,40 @@ class UpdateStoreTest {
         assertFalse(apkFile.exists())
         assertNull(store.consumeInstallRequest())
     }
+
+    @Test
+    fun cancelledPreInstallVerificationLeavesReadyToInstallRetryableOnNextTap() = runTest {
+        val updatesDir = tempFolder.newFolder("cancel-reverify")
+        val apkBytes = "valid-apk-for-cancel-reverify".toByteArray(Charsets.UTF_8)
+        val validSha = sha256Of(apkBytes)
+        val http = FakeUpdateHttpClient().apply {
+            latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2", apkSize = apkBytes.size.toLong()))) }
+            downloadHandler = { _, _, dest, onProgress ->
+                dest.writeBytes(apkBytes)
+                onProgress(apkBytes.size.toLong(), apkBytes.size.toLong())
+                Result.success(apkBytes.size.toLong())
+            }
+            checksumsHandler = { _, _, _ -> Result.success("$validSha  runner-gt-android-v0.1.2.apk\n") }
+        }
+        val (store, _) = newStore(http = http, updatesDir = updatesDir)
+        store.checkNow()?.join()
+        store.downloadUpdate()?.join()
+
+        val firstPending = store.state.value.pendingInstallRequest
+        assertNotNull(firstPending)
+        val consumedApk = store.consumeInstallRequest()
+        assertEquals(firstPending!!.apkFile, consumedApk)
+
+        // Simulate Activity leaving RESUMED while IO verification is in flight (onInstallLaunchResult is not called).
+        assertTrue(store.state.value.stage is UpdateStage.ReadyToInstall)
+        assertNull(store.state.value.pendingInstallRequest)
+
+        // Tapping Install again queues a fresh PendingInstallRequest with a distinct id without re-downloading.
+        store.installReadyApk()
+        val secondPending = store.state.value.pendingInstallRequest
+        assertNotNull(secondPending)
+        assertTrue(secondPending!!.id > firstPending.id)
+        assertEquals(consumedApk, secondPending.apkFile)
+        assertEquals(1, http.downloadCalls.get())
+    }
 }
