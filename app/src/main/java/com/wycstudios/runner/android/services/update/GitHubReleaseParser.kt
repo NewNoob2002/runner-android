@@ -98,7 +98,7 @@ object UpdateUrlValidator {
 }
 
 object GitHubReleaseParser {
-    private const val FALLBACK_TAG_URL_PREFIX = "https://github.com/yicheng47/runner-android/releases/tag/"
+    private const val FALLBACK_TAG_URL_PREFIX = "https://github.com/NewNoob2002/runner-android/releases/tag/"
     private const val NIGHTLY_TAG_NAME = "nightly"
     private const val CHECKSUMS_ASSET_NAME = "SHA256SUMS.txt"
     private const val UPLOADED_ASSET_STATE = "uploaded"
@@ -164,7 +164,7 @@ object GitHubReleaseParser {
                 isSignedApkAssetName(asset.name) &&
                 UpdateUrlValidator.isAllowedDownloadUrl(asset.browserDownloadUrl)
         }
-        val expectedApkName = "runner-android-${version.tagName}.apk"
+        val expectedApkName = "runner-gt-android-${version.tagName}.apk"
         val apkAsset = validApks.firstOrNull { it.name == expectedApkName }
             ?: validApks.firstOrNull()
             ?: return ParsedGitHubRelease.Ineligible
@@ -293,7 +293,7 @@ object GitHubReleaseParser {
         if (name.isEmpty()) return false
         if (name.contains('/') || name.contains('\\') || name.contains("..")) return false
         val lower = name.lowercase(Locale.US)
-        if (!name.startsWith("runner-android-v") || !lower.endsWith(".apk")) return false
+        if (!name.startsWith("runner-gt-android-v") || !lower.endsWith(".apk")) return false
         if (lower.endsWith("-unsigned.apk")) return false
         return true
     }

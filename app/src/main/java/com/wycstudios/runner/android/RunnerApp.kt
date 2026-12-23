@@ -20,6 +20,7 @@ import com.wycstudios.runner.android.services.telemetry.OkHttpTelemetryHttpClien
 import com.wycstudios.runner.android.services.telemetry.TelemetryArch
 import com.wycstudios.runner.android.services.telemetry.TelemetryBuild
 import com.wycstudios.runner.android.services.update.AndroidApkInstaller
+import com.wycstudios.runner.android.services.update.AndroidApkPackageVerifier
 import com.wycstudios.runner.android.services.update.ApkInstallHandler
 import com.wycstudios.runner.android.services.update.OkHttpUpdateHttpClient
 import com.wycstudios.runner.android.services.update.ReleaseChannel
@@ -130,7 +131,8 @@ class RunnerApp : Application() {
             preferencesStore = preferencesStore,
             router = router,
         )
-        val apkInstaller = AndroidApkInstaller(this)
+        val apkPackageVerifier = AndroidApkPackageVerifier(this)
+        val apkInstaller = AndroidApkInstaller(this, apkPackageVerifier = apkPackageVerifier)
         val releaseChannel = ReleaseChannel.fromRaw(BuildConfig.RELEASE_CHANNEL)
         val updateStore = UpdateStore(
             preferencesStore = preferencesStore,
@@ -144,6 +146,7 @@ class RunnerApp : Application() {
             installedBuildStamp = BuildConfig.BUILD_STAMP,
             installedBuildSha = BuildConfig.BUILD_SHA,
             canRequestPackageInstallsProvider = { apkInstaller.canRequestPackageInstalls() },
+            apkPackageVerifier = apkPackageVerifier,
         )
 
         container = RunnerContainer(
@@ -173,7 +176,8 @@ class RunnerApp : Application() {
                     arch = TelemetryArch.fromAbi(Build.SUPPORTED_ABIS.firstOrNull()),
                     debug = BuildConfig.DEBUG,
                 ),
-                httpClient = OkHttpTelemetryHttpClient(),
+                httpClient = OkHttpTelemetryHttpClient(enabled = BuildConfig.ENABLE_HEARTBEAT),
+                heartbeatAvailable = BuildConfig.ENABLE_HEARTBEAT,
             ),
         )
 

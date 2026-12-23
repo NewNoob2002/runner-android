@@ -35,8 +35,13 @@ jobs:
           KEY_ALIAS: ${{ secrets.RUNNER_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.RUNNER_KEY_PASSWORD }}
         run: |
-          if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASS" || -z "$KEY_ALIAS" || -z "$KEY_PASS" ]]; then
-            echo "error: RUNNER_KEYSTORE_BASE64, RUNNER_KEYSTORE_PASSWORD, RUNNER_KEY_ALIAS, and RUNNER_KEY_PASSWORD are required for nightly builds." >&2
+          missing=()
+          [[ -n "$KEYSTORE_B64" ]] || missing+=(RUNNER_KEYSTORE_BASE64)
+          [[ -n "$KEYSTORE_PASS" ]] || missing+=(RUNNER_KEYSTORE_PASSWORD)
+          [[ -n "$KEY_ALIAS" ]] || missing+=(RUNNER_KEY_ALIAS)
+          [[ -n "$KEY_PASS" ]] || missing+=(RUNNER_KEY_PASSWORD)
+          if (( ${#missing[@]} > 0 )); then
+            echo "error: missing required nightly signing secrets: ${missing[*]}" >&2
             exit 1
           fi
           ks_path="${RUNNER_TEMP}/runner-release.keystore"
@@ -67,7 +72,7 @@ jobs:
           echo "RUNNER_TELEMETRY_VERSION=${release#v}" >> "$GITHUB_ENV"
           version_name="nightly.${short_sha}.${stamp}"
           version_code=$(( $(date -u +%s) / 60 ))
-          apk_name="runner-android-nightly.${short_sha}.${stamp}.apk"
+          apk_name="runner-gt-android-nightly.${short_sha}.${stamp}.apk"
           echo "SOURCE_SHA=${sha}" >> "$GITHUB_ENV"
           echo "SHORT_SHA=${short_sha}" >> "$GITHUB_ENV"
           echo "NIGHTLY_VERSION=${version_name}" >> "$GITHUB_ENV"
@@ -124,6 +129,7 @@ jobs:
             ls -la app/build/outputs/apk/release/ >&2 || true
             exit 1
           fi
+          "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner" verify "$apk_src"
           bash scripts/verify-16k-apk.sh "$apk_src"
           mkdir -p dist
           cp "$apk_src" "dist/${APK_NAME}"
@@ -147,7 +153,7 @@ jobs:
           prior_line=""
           if [[ "$release_exists" == "true" ]]; then
             uploaded_assets=$(jq -r '.assets[] | select(.state == "uploaded") | .name' "$release_json")
-            pattern='^runner-android-nightly\.[0-9a-fA-F]{7}\.([0-9]{8}\.[0-9]{4})\.apk$'
+            pattern='^runner-gt-android-nightly\.[0-9a-fA-F]{7}\.([0-9]{8}\.[0-9]{4})\.apk$'
             newer_uploaded_count=$(printf '%s\n' "$uploaded_assets" | while IFS= read -r name; do
               if [[ "$name" != "$APK_NAME" && "$name" =~ $pattern && "${BASH_REMATCH[1]}" > "${RUNNER_BUILD_STAMP}" ]]; then
                 printf '%s\n' "$name"
@@ -220,7 +226,7 @@ jobs:
       - name: Upload nightly workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: runner-android-${{ env.NIGHTLY_VERSION }}
+          name: runner-gt-android-${{ env.NIGHTLY_VERSION }}
           path: dist/
           if-no-files-found: error
 
@@ -254,7 +260,7 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag --force --annotate nightly --message "Runner Android Nightly ${NIGHTLY_VERSION}" "${SOURCE_SHA}"
+          git tag --force --annotate nightly --message "Runner GT Android Nightly ${NIGHTLY_VERSION}" "${SOURCE_SHA}"
           git push --force origin refs/tags/nightly
 
       - name: Create or update rolling nightly prerelease
@@ -264,7 +270,7 @@ jobs:
           if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/nightly" >/dev/null 2>"$release_err"; then
             gh release edit nightly \
               --target "${SOURCE_SHA}" \
-              --title "Runner Android Nightly" \
+              --title "Runner GT Android Nightly" \
               --notes-file "$notes" \
               --prerelease \
               --draft=false \
@@ -272,7 +278,7 @@ jobs:
           elif grep -q 'HTTP 404' "$release_err"; then
             gh release create nightly \
               --target "${SOURCE_SHA}" \
-              --title "Runner Android Nightly" \
+              --title "Runner GT Android Nightly" \
               --notes-file "$notes" \
               --prerelease \
               --draft=false \
@@ -326,7 +332,7 @@ jobs:
           release_json="${RUNNER_TEMP}/post-verify-nightly-release.json"
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/nightly" >"$release_json"
           jq -e '.assets | type == "array"' "$release_json" >/dev/null
-          pattern='^runner-android-nightly\.[0-9a-fA-F]{7}\.([0-9]{8}\.[0-9]{4})\.apk$'
+          pattern='^runner-gt-android-nightly\.[0-9a-fA-F]{7}\.([0-9]{8}\.[0-9]{4})\.apk$'
 
           uploaded_apks=$(jq -r '.assets[] | select(.state == "uploaded") | .name' "$release_json" | while IFS= read -r name; do
             if [[ "$name" =~ $pattern ]]; then

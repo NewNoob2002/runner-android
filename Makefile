@@ -1,5 +1,5 @@
-APP_ID = com.wycstudios.runner.android
-MAIN_ACTIVITY = $(APP_ID)/.MainActivity
+APP_ID = com.newnoob.runnergt.android
+MAIN_ACTIVITY = $(APP_ID)/com.wycstudios.runner.android.MainActivity
 DEBUG_APK = app/build/outputs/apk/debug/app-debug.apk
 GRADLEW = ./gradlew
 

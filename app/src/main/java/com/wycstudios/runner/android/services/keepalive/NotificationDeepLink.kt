@@ -2,6 +2,7 @@ package com.wycstudios.runner.android.services.keepalive
 
 import android.content.Context
 import android.content.Intent
+import com.wycstudios.runner.android.BuildConfig
 import com.wycstudios.runner.android.MainActivity
 
 sealed interface NotificationDeepLink {
@@ -20,7 +21,7 @@ sealed interface NotificationDeepLink {
     ) : NotificationDeepLink
 
     companion object {
-        const val ACTION_OPEN_DEEP_LINK: String = "com.wycstudios.runner.android.action.OPEN_NOTIFICATION_LINK"
+        const val ACTION_OPEN_DEEP_LINK: String = "${BuildConfig.APPLICATION_ID}.action.OPEN_NOTIFICATION_LINK"
         const val EXTRA_KIND: String = "runner_deep_link_kind"
         const val EXTRA_HOST_FP: String = "runner_deep_link_host_fp"
         const val EXTRA_SESSION_ID: String = "runner_deep_link_session_id"

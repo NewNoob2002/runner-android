@@ -18,6 +18,31 @@ jobs:
       ANDROID_BUILD_TOOLS: "37.0.0"
 
     steps:
+      - name: Require release signing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.RUNNER_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.RUNNER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RUNNER_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RUNNER_KEY_PASSWORD }}
+        run: |
+          missing=()
+          [[ -n "$KEYSTORE_B64" ]] || missing+=(RUNNER_KEYSTORE_BASE64)
+          [[ -n "$KEYSTORE_PASS" ]] || missing+=(RUNNER_KEYSTORE_PASSWORD)
+          [[ -n "$KEY_ALIAS" ]] || missing+=(RUNNER_KEY_ALIAS)
+          [[ -n "$KEY_PASS" ]] || missing+=(RUNNER_KEY_PASSWORD)
+          if (( ${#missing[@]} > 0 )); then
+            echo "error: missing required release signing secrets: ${missing[*]}" >&2
+            exit 1
+          fi
+          ks_path="${RUNNER_TEMP}/runner-release.keystore"
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$ks_path"
+          chmod 600 "$ks_path"
+          if [[ ! -s "$ks_path" ]]; then
+            echo "error: decoded keystore is empty." >&2
+            exit 1
+          fi
+          echo "RUNNER_KEYSTORE_PATH=${ks_path}" >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -65,63 +90,40 @@ jobs:
           echo "RUNNER_BUILD_STAMP=${build_stamp}" >> "$GITHUB_ENV"
           echo "RUNNER_BUILD_SHA=${build_sha}" >> "$GITHUB_ENV"
 
-      - name: Configure optional release signing
-        id: signing
-        env:
-          KEYSTORE_B64: ${{ secrets.RUNNER_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.RUNNER_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.RUNNER_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.RUNNER_KEY_PASSWORD }}
-        run: |
-          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
-            ks_path="${RUNNER_TEMP}/runner-release.keystore"
-            printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$ks_path"
-            chmod 600 "$ks_path"
-            echo "RUNNER_KEYSTORE_PATH=${ks_path}" >> "$GITHUB_ENV"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Signing secrets not configured; building unsigned release APK."
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Run unit tests
         run: make test
 
-      - name: Build release APK
+      - name: Build signed release APK
         env:
           RUNNER_KEYSTORE_PASSWORD: ${{ secrets.RUNNER_KEYSTORE_PASSWORD }}
           RUNNER_KEY_ALIAS: ${{ secrets.RUNNER_KEY_ALIAS }}
           RUNNER_KEY_PASSWORD: ${{ secrets.RUNNER_KEY_PASSWORD }}
         run: make release
 
-      - name: Verify 16 KB page alignment and package release assets
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/runner-release.keystore"
+
+      - name: Verify APK signature, 16 KB page alignment, and package release assets
         run: |
           mkdir -p dist
-          if [[ "${{ steps.signing.outputs.signed }}" == "true" ]]; then
-            apk_src="app/build/outputs/apk/release/app-release.apk"
-            apk_name="runner-android-${{ steps.version.outputs.tag }}.apk"
-          else
-            apk_src="app/build/outputs/apk/release/app-release-unsigned.apk"
-            apk_name="runner-android-${{ steps.version.outputs.tag }}-unsigned.apk"
-          fi
-          if [[ ! -f "$apk_src" ]]; then
-            echo "Expected release APK at $apk_src" >&2
+          apk_src="app/build/outputs/apk/release/app-release.apk"
+          apk_name="runner-gt-android-${{ steps.version.outputs.tag }}.apk"
+          if [[ ! -s "$apk_src" ]]; then
+            echo "error: expected signed release APK at $apk_src" >&2
             ls -la app/build/outputs/apk/release/ >&2 || true
             exit 1
           fi
+          "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner" verify "$apk_src"
           bash scripts/verify-16k-apk.sh "$apk_src"
           cp "$apk_src" "dist/${apk_name}"
           (cd dist && sha256sum "${apk_name}" > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
-      - name: Clean up temporary keystore
-        if: always()
-        run: rm -f "${RUNNER_TEMP}/runner-release.keystore"
-
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: runner-android-${{ steps.version.outputs.tag }}
+          name: runner-gt-android-${{ steps.version.outputs.tag }}
           path: dist/
 
       - name: Publish GitHub Release
@@ -134,6 +136,6 @@ jobs:
             gh release upload "$tag" dist/*.apk dist/SHA256SUMS.txt --clobber
           else
             gh release create "$tag" dist/*.apk dist/SHA256SUMS.txt \
-              --title "Runner Android ${tag}" \
+              --title "Runner GT Android ${tag}" \
               --generate-notes
           fi

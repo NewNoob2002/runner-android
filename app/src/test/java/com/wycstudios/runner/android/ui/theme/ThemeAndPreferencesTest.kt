@@ -188,7 +188,7 @@ class ThemeAndPreferencesTest {
     fun updatePreferencesPersistAndRemainBackwardCompatibleWithOlderJson() {
         val legacyDir = tempFolder.newFolder("legacy-update-prefs")
         File(legacyDir, PreferencesStore.FILE_NAME).writeText(
-            """{"deviceName":"Pixel 9","keepAliveEnabled":true,"skippedUpdateVersion":"0.1.2","cachedUpdateRelease":{"tagName":"v0.1.2","htmlUrl":"https://github.com/yicheng47/runner-android/releases/tag/v0.1.2","apkAssetName":"runner-android-v0.1.2.apk","apkDownloadUrl":"https://github.com/yicheng47/runner-android/releases/download/v0.1.2/runner-android-v0.1.2.apk","apkSizeBytes":100,"checksumsDownloadUrl":"https://github.com/yicheng47/runner-android/releases/download/v0.1.2/SHA256SUMS.txt"}}""",
+            """{"deviceName":"Pixel 9","keepAliveEnabled":true,"skippedUpdateVersion":"0.1.2","cachedUpdateRelease":{"tagName":"v0.1.2","htmlUrl":"https://github.com/NewNoob2002/runner-android/releases/tag/v0.1.2","apkAssetName":"runner-gt-android-v0.1.2.apk","apkDownloadUrl":"https://github.com/NewNoob2002/runner-android/releases/download/v0.1.2/runner-gt-android-v0.1.2.apk","apkSizeBytes":100,"checksumsDownloadUrl":"https://github.com/NewNoob2002/runner-android/releases/download/v0.1.2/SHA256SUMS.txt"}}""",
         )
         val legacyStore = PreferencesStore(legacyDir, defaultDeviceName = "Android")
         assertEquals(0L, legacyStore.current.lastUpdateCheckEpochMs)
@@ -200,11 +200,11 @@ class ThemeAndPreferencesTest {
         val cached = CachedUpdateRelease(
             channel = "nightly",
             tagName = "nightly",
-            htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/nightly",
-            apkAssetName = "runner-android-nightly.def5678.20261222.1500.apk",
-            apkDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.def5678.20261222.1500.apk",
+            htmlUrl = "https://github.com/NewNoob2002/runner-android/releases/tag/nightly",
+            apkAssetName = "runner-gt-android-nightly.def5678.20261222.1500.apk",
+            apkDownloadUrl = "https://github.com/NewNoob2002/runner-android/releases/download/nightly/runner-gt-android-nightly.def5678.20261222.1500.apk",
             apkSizeBytes = 19_293_798L,
-            checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt",
+            checksumsDownloadUrl = "https://github.com/NewNoob2002/runner-android/releases/download/nightly/SHA256SUMS.txt",
         )
         legacyStore.recordUpdateCheckResult(epochMs = 1_766_000_000_000L, cachedRelease = cached)
         legacyStore.setSkippedUpdateVersion(" nightly.def5678.20261222.1500 ", channel = "nightly")

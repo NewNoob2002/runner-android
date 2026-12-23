@@ -20,7 +20,7 @@ data class ReleaseVersion(
 
     companion object {
         private val STRICT_SEMVER = Regex("^v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
-        private val SIGNED_APK_FILENAME = Regex("^runner-android-v((?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*))\\.apk$")
+        private val SIGNED_APK_FILENAME = Regex("^runner-gt-android-v((?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*))\\.apk$")
 
         fun parse(raw: String?): ReleaseVersion? {
             val trimmed = raw?.trim() ?: return null
@@ -58,7 +58,7 @@ data class NightlyVersion(
         private val LONG_OR_SHORT_SHA_PATTERN = Regex("^[0-9a-fA-F]{7,40}$")
         private val STAMP_PATTERN = Regex("^[0-9]{8}\\.[0-9]{4}$")
         private val NIGHTLY_KEY_PATTERN = Regex("^nightly\\.([0-9a-fA-F]{7})\\.([0-9]{8}\\.[0-9]{4})$")
-        private val SIGNED_APK_FILENAME = Regex("^runner-android-nightly\\.([0-9a-fA-F]{7})\\.([0-9]{8}\\.[0-9]{4})\\.apk$")
+        private val SIGNED_APK_FILENAME = Regex("^runner-gt-android-nightly\\.([0-9a-fA-F]{7})\\.([0-9]{8}\\.[0-9]{4})\\.apk$")
 
         fun isValidStamp(raw: String?): Boolean {
             val trimmed = raw?.trim() ?: return false

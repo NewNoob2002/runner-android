@@ -1,5 +1,7 @@
 package com.wycstudios.runner.android.stores
 
+import com.wycstudios.runner.android.services.update.ApkPackageVerifier
+import com.wycstudios.runner.android.services.update.ApkVerificationResult
 import com.wycstudios.runner.android.services.update.InstallLaunchResult
 import com.wycstudios.runner.android.services.update.NightlyVersion
 import com.wycstudios.runner.android.services.update.ReleaseChannel
@@ -75,23 +77,23 @@ class UpdateStoreTest {
         apkSize: Long = 18_400_000L,
         unsignedOnly: Boolean = false,
     ): String {
-        val apkName = if (unsignedOnly) "runner-android-v$version-unsigned.apk" else "runner-android-v$version.apk"
+        val apkName = if (unsignedOnly) "runner-gt-android-v$version-unsigned.apk" else "runner-gt-android-v$version.apk"
         return """
             {
               "tag_name": "v$version",
               "draft": false,
               "prerelease": false,
-              "html_url": "https://github.com/yicheng47/runner-android/releases/tag/v$version",
+              "html_url": "https://github.com/NewNoob2002/runner-android/releases/tag/v$version",
               "assets": [
                 {
                   "name": "$apkName",
                   "size": $apkSize,
-                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/v$version/$apkName"
+                  "browser_download_url": "https://github.com/NewNoob2002/runner-android/releases/download/v$version/$apkName"
                 },
                 {
                   "name": "SHA256SUMS.txt",
                   "size": 96,
-                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/v$version/SHA256SUMS.txt"
+                  "browser_download_url": "https://github.com/NewNoob2002/runner-android/releases/download/v$version/SHA256SUMS.txt"
                 }
               ]
             }
@@ -103,13 +105,13 @@ class UpdateStoreTest {
         apkSize: Long = 19_293_798L,
     ): String {
         val apkEntries = builds.joinToString(",\n") { (sha, stamp) ->
-            val apkName = "runner-android-nightly.$sha.$stamp.apk"
+            val apkName = "runner-gt-android-nightly.$sha.$stamp.apk"
             """
                 {
                   "name": "$apkName",
                   "size": $apkSize,
                   "state": "uploaded",
-                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/$apkName"
+                  "browser_download_url": "https://github.com/NewNoob2002/runner-android/releases/download/nightly/$apkName"
                 }
             """.trimIndent()
         }
@@ -118,14 +120,14 @@ class UpdateStoreTest {
               "tag_name": "nightly",
               "draft": false,
               "prerelease": true,
-              "html_url": "https://github.com/yicheng47/runner-android/releases/tag/nightly",
+              "html_url": "https://github.com/NewNoob2002/runner-android/releases/tag/nightly",
               "assets": [
                 $apkEntries,
                 {
                   "name": "SHA256SUMS.txt",
                   "size": 210,
                   "state": "uploaded",
-                  "browser_download_url": "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt"
+                  "browser_download_url": "https://github.com/NewNoob2002/runner-android/releases/download/nightly/SHA256SUMS.txt"
                 }
               ]
             }
@@ -149,6 +151,7 @@ class UpdateStoreTest {
         enabled: Boolean = true,
         clockMs: () -> Long = { 1_766_000_000_000L },
         canInstall: () -> Boolean = { true },
+        apkPackageVerifier: ApkPackageVerifier = ApkPackageVerifier { ApkVerificationResult.Verified },
     ): Pair<UpdateStore, PreferencesStore> {
         val prefs = PreferencesStore(prefsDir, defaultDeviceName = "Pixel 9")
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -166,6 +169,7 @@ class UpdateStoreTest {
             clockMs = clockMs,
             ioDispatcher = dispatcher,
             canRequestPackageInstallsProvider = canInstall,
+            apkPackageVerifier = apkPackageVerifier,
         )
         return store to prefs
     }
@@ -279,13 +283,13 @@ class UpdateStoreTest {
             Result.success(apkBytes.size.toLong())
         }
         http.checksumsHandler = { _, _, _ ->
-            Result.success("${"0".repeat(64)}  runner-android-v0.1.2.apk\n")
+            Result.success("${"0".repeat(64)}  runner-gt-android-v0.1.2.apk\n")
         }
         store.downloadUpdate()?.join()
         val mismatchStage = store.state.value.stage as UpdateStage.Failed
         assertEquals("Download failed · Checksum mismatch", mismatchStage.message)
         assertNotNull(mismatchStage.failedRelease)
-        val finalApk = File(updatesDir, "runner-android-v0.1.2.apk")
+        val finalApk = File(updatesDir, "runner-gt-android-v0.1.2.apk")
         assertFalse("Mismatched APK must be deleted immediately", finalApk.exists())
 
         // 3. Retry with matching SHA-256 passes through Verifying -> ReadyToInstall and queues install request.
@@ -294,7 +298,7 @@ class UpdateStoreTest {
         http.checksumsHandler = { _, _, _ ->
             enteredVerify.complete(Unit)
             verifyGate.await()
-            Result.success("${validSha.uppercase()}  runner-android-v0.1.2.apk\n")
+            Result.success("${validSha.uppercase()}  runner-gt-android-v0.1.2.apk\n")
         }
         val retryJob = store.retry()!!
         enteredVerify.await()
@@ -370,11 +374,11 @@ class UpdateStoreTest {
     @Test
     fun startupCleansStaleFilesAndNeverInstallsUnverifiedCachedApkAfterProcessDeath() = runTest {
         val updatesDir = tempFolder.newFolder("startup-cleanup")
-        val stalePart = File(updatesDir, "runner-android-v0.1.2.apk.part").apply { writeText("partial") }
-        val olderApk = File(updatesDir, "runner-android-v0.1.0.apk").apply { writeText("old") }
-        val sameApk = File(updatesDir, "runner-android-v0.1.1.apk").apply { writeText("same") }
-        val unsignedApk = File(updatesDir, "runner-android-v0.1.2-unsigned.apk").apply { writeText("unsigned") }
-        val unverifiedNewerApk = File(updatesDir, "runner-android-v0.1.2.apk").apply { writeText("tampered-from-prior-process") }
+        val stalePart = File(updatesDir, "runner-gt-android-v0.1.2.apk.part").apply { writeText("partial") }
+        val olderApk = File(updatesDir, "runner-gt-android-v0.1.0.apk").apply { writeText("old") }
+        val sameApk = File(updatesDir, "runner-gt-android-v0.1.1.apk").apply { writeText("same") }
+        val unsignedApk = File(updatesDir, "runner-gt-android-v0.1.2-unsigned.apk").apply { writeText("unsigned") }
+        val unverifiedNewerApk = File(updatesDir, "runner-gt-android-v0.1.2.apk").apply { writeText("tampered-from-prior-process") }
 
         val http = FakeUpdateHttpClient()
         http.latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2"))) }
@@ -414,7 +418,7 @@ class UpdateStoreTest {
                 onProgress(apkBytes.size.toLong(), apkBytes.size.toLong())
                 Result.success(apkBytes.size.toLong())
             }
-            checksumsHandler = { _, _, _ -> Result.success("$sha  runner-android-v0.1.2.apk\n") }
+            checksumsHandler = { _, _, _ -> Result.success("$sha  runner-gt-android-v0.1.2.apk\n") }
         }
 
         val (store, _) = newStore(http, updatesDir = updatesDir, canInstall = { canInstall.get() })
@@ -463,7 +467,7 @@ class UpdateStoreTest {
                 onProgress(apkBytes.size.toLong(), apkBytes.size.toLong())
                 Result.success(apkBytes.size.toLong())
             }
-            checksumsHandler = { _, _, _ -> Result.success("$sha  runner-android-v0.1.2.apk\n") }
+            checksumsHandler = { _, _, _ -> Result.success("$sha  runner-gt-android-v0.1.2.apk\n") }
         }
         val (store, _) = newStore(
             http = http,
@@ -511,7 +515,7 @@ class UpdateStoreTest {
                 onProgress(apkBytes.size.toLong(), apkBytes.size.toLong())
                 Result.success(apkBytes.size.toLong())
             }
-            checksumsHandler = { _, _, _ -> Result.success("$sha  runner-android-v0.1.2.apk\n") }
+            checksumsHandler = { _, _, _ -> Result.success("$sha  runner-gt-android-v0.1.2.apk\n") }
         }
 
         // 1. Foreground discovery caches release metadata.
@@ -521,7 +525,7 @@ class UpdateStoreTest {
         assertTrue(firstStore.state.value.stage is UpdateStage.Available)
 
         // Leave an unverified APK on disk to confirm restart never trusts it.
-        File(updatesDir, "runner-android-v0.1.2.apk").writeText("unverified-pre-restart")
+        File(updatesDir, "runner-gt-android-v0.1.2.apk").writeText("unverified-pre-restart")
 
         // 2. Restart inside 24h: restores Available without hitting network, allows direct Download.
         now.addAndGet(5 * 60_000L)
@@ -572,11 +576,11 @@ class UpdateStoreTest {
             epochMs = now.get(),
             cachedRelease = CachedUpdateRelease(
                 tagName = "v0.1.2",
-                htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/v0.1.2",
-                apkAssetName = "runner-android-v0.1.2.apk",
-                apkDownloadUrl = "https://evil.example.com/runner-android-v0.1.2.apk",
+                htmlUrl = "https://github.com/NewNoob2002/runner-android/releases/tag/v0.1.2",
+                apkAssetName = "runner-gt-android-v0.1.2.apk",
+                apkDownloadUrl = "https://evil.example.com/runner-gt-android-v0.1.2.apk",
                 apkSizeBytes = 100L,
-                checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/v0.1.2/SHA256SUMS.txt",
+                checksumsDownloadUrl = "https://github.com/NewNoob2002/runner-android/releases/download/v0.1.2/SHA256SUMS.txt",
             ),
         )
         val (tamperedStore, tamperedPrefs) = newStore(http, prefsDir = tamperedPrefsDir, installedVersion = "0.1.0")
@@ -589,7 +593,7 @@ class UpdateStoreTest {
         val updatesDir = tempFolder.newFolder("evict-verify")
         val apkBytes = "apk-to-be-evicted-mid-verify".toByteArray(Charsets.UTF_8)
         val sha = sha256Of(apkBytes)
-        val finalApk = File(updatesDir, "runner-android-v0.1.2.apk")
+        val finalApk = File(updatesDir, "runner-gt-android-v0.1.2.apk")
         var evictOnce = true
 
         val http = FakeUpdateHttpClient().apply {
@@ -604,7 +608,7 @@ class UpdateStoreTest {
                     evictOnce = false
                     assertTrue(finalApk.delete())
                 }
-                Result.success("$sha  runner-android-v0.1.2.apk\n")
+                Result.success("$sha  runner-gt-android-v0.1.2.apk\n")
             }
         }
 
@@ -636,7 +640,7 @@ class UpdateStoreTest {
     @Test
     fun disabledUpdaterFlagIsCompleteNoOp() = runTest {
         val updatesDir = tempFolder.newFolder("disabled-updates")
-        val existingPart = File(updatesDir, "runner-android-v0.1.2.apk.part").apply { writeText("keep") }
+        val existingPart = File(updatesDir, "runner-gt-android-v0.1.2.apk.part").apply { writeText("keep") }
         val http = FakeUpdateHttpClient()
         val (store, prefs) = newStore(
             http = http,
@@ -705,7 +709,7 @@ class UpdateStoreTest {
         )
 
         // UI state labels match Nightly spec.
-        assertEquals("Runner Nightly (abc1234)", store.state.value.settingsAboutSubtitle)
+        assertEquals("Runner GT Nightly (abc1234)", store.state.value.settingsAboutSubtitle)
         assertEquals("Nightly (abc1234)", store.state.value.aboutHeroInstalledPill)
         assertEquals("Nightly (abc1234)", store.state.value.detailsInstalledVersion)
         assertEquals("20261222.1400 (29965800)", store.state.value.detailsBuildValue)
@@ -766,11 +770,11 @@ class UpdateStoreTest {
             cachedRelease = CachedUpdateRelease(
                 channel = "nightly",
                 tagName = "nightly",
-                htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/nightly",
-                apkAssetName = "runner-android-nightly.def5678.20261222.1500.apk",
-                apkDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.def5678.20261222.1500.apk",
+                htmlUrl = "https://github.com/NewNoob2002/runner-android/releases/tag/nightly",
+                apkAssetName = "runner-gt-android-nightly.def5678.20261222.1500.apk",
+                apkDownloadUrl = "https://github.com/NewNoob2002/runner-android/releases/download/nightly/runner-gt-android-nightly.def5678.20261222.1500.apk",
                 apkSizeBytes = 100L,
-                checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt",
+                checksumsDownloadUrl = "https://github.com/NewNoob2002/runner-android/releases/download/nightly/SHA256SUMS.txt",
             ),
         )
         val http = FakeUpdateHttpClient()
@@ -784,7 +788,7 @@ class UpdateStoreTest {
             installedBuildSha = "",
         )
 
-        assertEquals("Runner Nightly (dev)", store.state.value.settingsAboutSubtitle)
+        assertEquals("Runner GT Nightly (dev)", store.state.value.settingsAboutSubtitle)
         assertEquals("Nightly (dev)", store.state.value.aboutHeroInstalledPill)
         assertEquals("Nightly (dev)", store.state.value.detailsInstalledVersion)
         assertEquals("Unstamped (1)", store.state.value.detailsBuildValue)
@@ -806,8 +810,8 @@ class UpdateStoreTest {
         val updatesDir = tempFolder.newFolder("nightly-flow-updates")
         val apkBytes = "valid-signed-nightly-apk-bytes".toByteArray(Charsets.UTF_8)
         val validSha = sha256Of(apkBytes)
-        val olderApkName = "runner-android-nightly.abc1234.20261222.1400.apk"
-        val newerApkName = "runner-android-nightly.def5678.20261222.1500.apk"
+        val olderApkName = "runner-gt-android-nightly.abc1234.20261222.1400.apk"
+        val newerApkName = "runner-gt-android-nightly.def5678.20261222.1500.apk"
 
         val http = FakeUpdateHttpClient().apply {
             latestHandler = { _, _ ->
@@ -933,20 +937,20 @@ class UpdateStoreTest {
             cachedRelease = CachedUpdateRelease(
                 channel = "production",
                 tagName = "v0.1.2",
-                htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/v0.1.2",
-                apkAssetName = "runner-android-v0.1.2.apk",
-                apkDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/v0.1.2/runner-android-v0.1.2.apk",
+                htmlUrl = "https://github.com/NewNoob2002/runner-android/releases/tag/v0.1.2",
+                apkAssetName = "runner-gt-android-v0.1.2.apk",
+                apkDownloadUrl = "https://github.com/NewNoob2002/runner-android/releases/download/v0.1.2/runner-gt-android-v0.1.2.apk",
                 apkSizeBytes = 100L,
-                checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/v0.1.2/SHA256SUMS.txt",
+                checksumsDownloadUrl = "https://github.com/NewNoob2002/runner-android/releases/download/v0.1.2/SHA256SUMS.txt",
             ),
         )
         prefs.setSkippedUpdateVersion("0.1.2", channel = "production")
 
-        val partFile = File(updatesDir, "runner-android-v0.1.2.apk.part").apply { writeText("part") }
-        val stableApk = File(updatesDir, "runner-android-v0.1.2.apk").apply { writeText("stable") }
-        val olderNightlyApk = File(updatesDir, "runner-android-nightly.111aaaa.20261222.1300.apk").apply { writeText("old-n") }
-        val equalNightlyApk = File(updatesDir, "runner-android-nightly.abc1234.20261222.1400.apk").apply { writeText("eq-n") }
-        val newerNightlyApk = File(updatesDir, "runner-android-nightly.def5678.20261222.1500.apk").apply { writeText("new-n") }
+        val partFile = File(updatesDir, "runner-gt-android-v0.1.2.apk.part").apply { writeText("part") }
+        val stableApk = File(updatesDir, "runner-gt-android-v0.1.2.apk").apply { writeText("stable") }
+        val olderNightlyApk = File(updatesDir, "runner-gt-android-nightly.111aaaa.20261222.1300.apk").apply { writeText("old-n") }
+        val equalNightlyApk = File(updatesDir, "runner-gt-android-nightly.abc1234.20261222.1400.apk").apply { writeText("eq-n") }
+        val newerNightlyApk = File(updatesDir, "runner-gt-android-nightly.def5678.20261222.1500.apk").apply { writeText("new-n") }
 
         // Launch on Nightly: clears Stable cache & skip, deletes .part, Stable APK, and <= nightly APKs.
         val (nightlyStore, nightlyPrefs) = newStore(
@@ -974,16 +978,16 @@ class UpdateStoreTest {
             cachedRelease = CachedUpdateRelease(
                 channel = "nightly",
                 tagName = "nightly",
-                htmlUrl = "https://github.com/yicheng47/runner-android/releases/tag/nightly",
-                apkAssetName = "runner-android-nightly.def5678.20261222.1500.apk",
-                apkDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/runner-android-nightly.def5678.20261222.1500.apk",
+                htmlUrl = "https://github.com/NewNoob2002/runner-android/releases/tag/nightly",
+                apkAssetName = "runner-gt-android-nightly.def5678.20261222.1500.apk",
+                apkDownloadUrl = "https://github.com/NewNoob2002/runner-android/releases/download/nightly/runner-gt-android-nightly.def5678.20261222.1500.apk",
                 apkSizeBytes = 100L,
-                checksumsDownloadUrl = "https://github.com/yicheng47/runner-android/releases/download/nightly/SHA256SUMS.txt",
+                checksumsDownloadUrl = "https://github.com/NewNoob2002/runner-android/releases/download/nightly/SHA256SUMS.txt",
             ),
         )
         nightlyPrefs.setSkippedUpdateVersion("nightly.def5678.20261222.1500", channel = "nightly")
-        val stableOlder = File(updatesDir, "runner-android-v0.1.1.apk").apply { writeText("old-s") }
-        val stableNewer = File(updatesDir, "runner-android-v0.1.3.apk").apply { writeText("new-s") }
+        val stableOlder = File(updatesDir, "runner-gt-android-v0.1.1.apk").apply { writeText("old-s") }
+        val stableNewer = File(updatesDir, "runner-gt-android-v0.1.3.apk").apply { writeText("new-s") }
 
         val (stableStore, stablePrefs) = newStore(
             http = http,
@@ -993,7 +997,7 @@ class UpdateStoreTest {
             installedVersion = "0.1.2",
             installedVersionCode = 29_966_000,
         )
-        assertEquals("Runner v0.1.2", stableStore.state.value.settingsAboutSubtitle)
+        assertEquals("Runner GT v0.1.2", stableStore.state.value.settingsAboutSubtitle)
         assertEquals("v0.1.2", stableStore.state.value.aboutHeroInstalledPill)
         assertEquals("0.1.2 (29966000)", stableStore.state.value.detailsInstalledVersion)
         assertNull(stableStore.state.value.detailsBuildValue)
@@ -1006,5 +1010,83 @@ class UpdateStoreTest {
         assertFalse(newerNightlyApk.exists())
         assertFalse(stableOlder.exists())
         assertTrue(stableNewer.exists())
+    }
+
+    @Test
+    fun preInstallPackageAndSignatureVerificationBlocksMismatchedApksAndDeletesCache() = runTest {
+        val updatesDir = tempFolder.newFolder("pkg-sig-verify")
+        val apkBytes = "valid-sha-apk-bytes".toByteArray(Charsets.UTF_8)
+        val validSha = sha256Of(apkBytes)
+        val apkFile = File(updatesDir, "runner-gt-android-v0.1.2.apk")
+        val verifierCalls = AtomicInteger(0)
+        var verifyResult: ApkVerificationResult = ApkVerificationResult.Verified
+
+        val http = FakeUpdateHttpClient().apply {
+            latestHandler = { _, _ -> Result.success(UpdateHttpResponse.Success(releaseJson("0.1.2", apkSize = apkBytes.size.toLong()))) }
+            downloadHandler = { _, _, dest, onProgress ->
+                dest.writeBytes(apkBytes)
+                onProgress(apkBytes.size.toLong(), apkBytes.size.toLong())
+                Result.success(apkBytes.size.toLong())
+            }
+            checksumsHandler = { _, _, _ -> Result.success("$validSha  runner-gt-android-v0.1.2.apk\n") }
+        }
+        val (store, _) = newStore(
+            http = http,
+            updatesDir = updatesDir,
+            apkPackageVerifier = {
+                verifierCalls.incrementAndGet()
+                verifyResult
+            },
+        )
+        store.checkNow()?.join()
+
+        // 1. Checksum mismatch fails before APK package/signature verifier runs.
+        http.checksumsHandler = { _, _, _ -> Result.success("${"f".repeat(64)}  runner-gt-android-v0.1.2.apk\n") }
+        store.downloadUpdate()?.join()
+        assertEquals("Download failed · Checksum mismatch", (store.state.value.stage as UpdateStage.Failed).message)
+        assertEquals(0, verifierCalls.get())
+        assertFalse(apkFile.exists())
+
+        // Restore matching SHA-256 for package/signature checks.
+        http.checksumsHandler = { _, _, _ -> Result.success("$validSha  runner-gt-android-v0.1.2.apk\n") }
+
+        // 2. Package name mismatch deletes APK and never queues install.
+        verifyResult = ApkVerificationResult.PackageNameMismatch("com.newnoob.runnergt.android", "com.wycstudios.runner.android")
+        store.retry()?.join()
+        assertEquals("Download failed · Package name mismatch", (store.state.value.stage as UpdateStage.Failed).message)
+        assertEquals(1, verifierCalls.get())
+        assertFalse(apkFile.exists())
+        assertNull(store.consumeInstallRequest())
+
+        // 3. Signing certificate mismatch deletes APK and never queues install.
+        verifyResult = ApkVerificationResult.SignatureMismatch
+        store.retry()?.join()
+        assertEquals("Download failed · Signing certificate mismatch", (store.state.value.stage as UpdateStage.Failed).message)
+        assertEquals(2, verifierCalls.get())
+        assertFalse(apkFile.exists())
+        assertNull(store.consumeInstallRequest())
+
+        // 4. Invalid / unsigned APK deletes APK and never queues install.
+        verifyResult = ApkVerificationResult.InvalidApk("unsigned")
+        store.retry()?.join()
+        assertEquals("Download failed · Invalid APK package", (store.state.value.stage as UpdateStage.Failed).message)
+        assertEquals(3, verifierCalls.get())
+        assertFalse(apkFile.exists())
+        assertNull(store.consumeInstallRequest())
+
+        // 5. Verified APK reaches ReadyToInstall; if installer re-check reports VerificationFailed, APK is deleted and stage fails.
+        verifyResult = ApkVerificationResult.Verified
+        store.retry()?.join()
+        assertTrue(store.state.value.stage is UpdateStage.ReadyToInstall)
+        assertTrue(apkFile.isFile)
+        assertEquals(apkFile, store.consumeInstallRequest())
+
+        store.onInstallLaunchResult(InstallLaunchResult.VerificationFailed)
+        assertEquals(
+            "Download failed · Package or signing verification failed",
+            (store.state.value.stage as UpdateStage.Failed).message,
+        )
+        assertFalse(apkFile.exists())
+        assertNull(store.consumeInstallRequest())
     }
 }

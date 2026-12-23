@@ -1,6 +1,7 @@
 package com.wycstudios.runner.android.services.telemetry
 
 import com.sun.net.httpserver.HttpServer
+import com.wycstudios.runner.android.BuildConfig
 import com.wycstudios.runner.metadata.TelemetryVersionResolver
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -72,7 +73,10 @@ class HeartbeatTest {
         }
         server.start()
         try {
-            val client = OkHttpTelemetryHttpClient("http://127.0.0.1:${server.address.port}/api/heartbeat")
+            val client = OkHttpTelemetryHttpClient(
+                endpoint = "http://127.0.0.1:${server.address.port}/api/heartbeat",
+                enabled = true,
+            )
             assertTrue(client.post(payload))
             assertEquals(listOf("POST", "/api/heartbeat", "application/json", null, null), headers.get())
             val expected = """
@@ -95,6 +99,27 @@ class HeartbeatTest {
             assertEquals(4, requests.get())
         } finally {
             release.countDown()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun compileTimeFlagDisablesDefaultTelemetryClientAndSendsZeroRequests() = runBlocking {
+        assertFalse("Runner GT must disable heartbeat at compile time", BuildConfig.ENABLE_HEARTBEAT)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = AtomicInteger()
+        server.createContext("/") { exchange ->
+            exchange.use {
+                requests.incrementAndGet()
+                it.sendResponseHeaders(204, -1)
+            }
+        }
+        server.start()
+        try {
+            val defaultClient = OkHttpTelemetryHttpClient("http://127.0.0.1:${server.address.port}/api/heartbeat")
+            assertFalse(defaultClient.post(payload))
+            assertEquals(0, requests.get())
+        } finally {
             server.stop(0)
         }
     }

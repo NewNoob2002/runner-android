@@ -38,8 +38,48 @@ import com.wycstudios.runner.android.ui.onboarding.ExternalLinks
 import com.wycstudios.runner.android.ui.theme.RunnerContrast
 import com.wycstudios.runner.android.ui.theme.RunnerThemeTokens
 
+internal data class PrivacyDisplayState(
+    val switchChecked: Boolean,
+    val switchEnabled: Boolean,
+    val noticeText: String?,
+    val installIdEnabled: Boolean,
+    val installIdText: String,
+    val isInstallIdMonospace: Boolean,
+    val footnoteText: String,
+)
+
+internal fun resolvePrivacyDisplayState(
+    heartbeatAvailable: Boolean,
+    enabled: Boolean,
+    installId: String?,
+    isDevBuild: Boolean,
+): PrivacyDisplayState = if (!heartbeatAvailable) {
+    PrivacyDisplayState(
+        switchChecked = false,
+        switchEnabled = false,
+        noticeText = "Disabled at build time in Runner GT. No heartbeats are sent to runnersh.dev.",
+        installIdEnabled = false,
+        installIdText = "Disabled in Runner GT · No Install ID is generated or sent.",
+        isInstallIdMonospace = false,
+        footnoteText = "Runner GT disables the upstream daily heartbeat at compile time. " +
+            "Prompts, terminal output, paths, paired fingerprints, accounts, and IP addresses are never collected.",
+    )
+} else {
+    PrivacyDisplayState(
+        switchChecked = enabled,
+        switchEnabled = true,
+        noticeText = if (isDevBuild) "Unstamped development builds never send heartbeats." else null,
+        installIdEnabled = enabled,
+        installIdText = if (enabled) installId.orEmpty() else "Cleared while heartbeat is off.",
+        isInstallIdMonospace = enabled,
+        footnoteText = "Prompts, terminal output, paths, paired fingerprints, accounts, and IP addresses are never collected. " +
+            "Turning this off clears your Install ID immediately.",
+    )
+}
+
 @Composable
 fun PrivacySettingsScreen(
+    heartbeatAvailable: Boolean,
     enabled: Boolean,
     installId: String?,
     isDevBuild: Boolean,
@@ -49,6 +89,12 @@ fun PrivacySettingsScreen(
 ) {
     val colors = RunnerThemeTokens.colors
     val context = LocalContext.current
+    val display = resolvePrivacyDisplayState(
+        heartbeatAvailable = heartbeatAvailable,
+        enabled = enabled,
+        installId = installId,
+        isDevBuild = isDevBuild,
+    )
     Column(modifier = Modifier.fillMaxSize()) {
         RunnerTopBar(title = "Privacy", onBack = onBack)
         Column(
@@ -63,7 +109,12 @@ fun PrivacySettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .toggleable(value = enabled, role = Role.Switch, onValueChange = onEnabledChange),
+                            .toggleable(
+                                value = display.switchChecked,
+                                enabled = display.switchEnabled,
+                                role = Role.Switch,
+                                onValueChange = onEnabledChange,
+                            ),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -79,20 +130,28 @@ fun PrivacySettingsScreen(
                                 color = colors.fg2,
                             )
                         }
-                        RunnerSwitch(checked = enabled, onCheckedChange = null)
+                        RunnerSwitch(
+                            checked = display.switchChecked,
+                            onCheckedChange = null,
+                            enabled = display.switchEnabled,
+                        )
                     }
-                    if (isDevBuild) DevBuildNotice()
+                    display.noticeText?.let { HeartbeatNotice(it) }
                 }
                 RunnerDivider()
-                InstallIdRow(enabled, installId, onReset)
+                InstallIdRow(
+                    enabled = display.installIdEnabled,
+                    statusText = display.installIdText,
+                    monospace = display.isInstallIdMonospace,
+                    onReset = onReset,
+                )
                 RunnerDivider()
                 LinkRow("Privacy guide") {
                     ExternalLinks.openInCustomTab(context, ExternalLinks.PRIVACY_GUIDE_URL)
                 }
             }
             Text(
-                "Prompts, terminal output, paths, paired fingerprints, accounts, and IP addresses are never collected. " +
-                    "Turning this off clears your Install ID immediately.",
+                display.footnoteText,
                 style = MaterialTheme.typography.bodySmall,
                 color = RunnerContrast.ensureContrast(colors.fg3, colors.bg),
             )
@@ -101,7 +160,7 @@ fun PrivacySettingsScreen(
 }
 
 @Composable
-private fun DevBuildNotice() {
+private fun HeartbeatNotice(text: String) {
     val colors = RunnerThemeTokens.colors
     val shape = RoundedCornerShape(10.dp)
     Row(
@@ -115,7 +174,7 @@ private fun DevBuildNotice() {
     ) {
         Icon(RunnerIcons.Info, null, Modifier.size(13.dp), tint = colors.fg2)
         Text(
-            "Unstamped development builds never send heartbeats.",
+            text,
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
             color = RunnerContrast.ensureContrast(colors.fg2, colors.raised),
         )
@@ -123,7 +182,12 @@ private fun DevBuildNotice() {
 }
 
 @Composable
-private fun InstallIdRow(enabled: Boolean, installId: String?, onReset: () -> Unit) {
+private fun InstallIdRow(
+    enabled: Boolean,
+    statusText: String,
+    monospace: Boolean,
+    onReset: () -> Unit,
+) {
     val colors = RunnerThemeTokens.colors
     val shape = RoundedCornerShape(9.dp)
     Column(
@@ -153,14 +217,14 @@ private fun InstallIdRow(enabled: Boolean, installId: String?, onReset: () -> Un
                 Text("Reset", style = MaterialTheme.typography.labelMedium, color = colors.fg)
             }
         }
-        if (enabled) {
-            Text(
-                installId.orEmpty(),
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp),
-                color = colors.fg2,
-            )
-        } else {
-            Text("Cleared while heartbeat is off.", style = MaterialTheme.typography.bodySmall, color = colors.fg2)
-        }
+        Text(
+            statusText,
+            style = if (monospace) {
+                MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
+            } else {
+                MaterialTheme.typography.bodySmall
+            },
+            color = colors.fg2,
+        )
     }
 }

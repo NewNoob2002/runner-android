@@ -1,14 +1,14 @@
-# Runner Android
+# Runner GT Android
 
-The native open-source Android companion to [Runner](https://github.com/yicheng47/runner): see what the agents on your Runner computers are doing, follow missions, answer or message crews, and control live terminals from standard Android phones and foldables such as the Samsung Galaxy Z Fold 8.
+Runner GT Android is an independent open-source fork of [yicheng47/runner-android](https://github.com/yicheng47/runner-android) (AGPLv3), published from [NewNoob2002/runner-android](https://github.com/NewNoob2002/runner-android). It installs side by side with official Runner Android (`applicationId = com.newnoob.runnergt.android`, preserving the `com.wycstudios.runner.android` Kotlin namespace for clean upstream merges) and connects to both official [Runner](https://github.com/yicheng47/runner) and Runner GT desktop hosts over the unchanged Companion v1 protocol. See [`docs/arch/runner-gt.md`](docs/arch/runner-gt.md) for the full fork differences, signing keystore setup, and release workflow.
 
 ![Runner Android: Computers Connection Map, Sessions, Mission Feed, and live Ghostty VT terminal](assets/android-showcase-0.1.1.png)
 
 ## Current state
 
-[Download Runner Android](https://github.com/yicheng47/runner-android/releases/latest) for Android 12 or later on a 64-bit ARM or x86 device (or install rolling signed [Nightly](https://github.com/yicheng47/runner-android/releases/tag/nightly) builds from `main`). Each release includes a signed APK and `SHA256SUMS.txt`. Installed builds check GitHub Releases from **Settings → About** and verify `SHA256SUMS.txt` before handing off to Android's installer; a development build signed with a different key cannot be updated in place with a release APK.
+[Download Runner GT Android](https://github.com/NewNoob2002/runner-android/releases/latest) for Android 12 or later on a 64-bit ARM or x86 device (or install rolling signed [Nightly](https://github.com/NewNoob2002/runner-android/releases/tag/nightly) builds from `main`). Each release includes a signed APK (`runner-gt-android-*.apk`) and `SHA256SUMS.txt`. Installed builds check GitHub Releases from **Settings → About**, verify `SHA256SUMS.txt` as well as matching package name and signing certificates before handing off to Android's installer; a development build signed with a different key cannot be updated in place with a release APK. Upstream daily heartbeats to `runnersh.dev` are disabled at compile time.
 
-Pair directly over LAN or Tailscale, or sign in to Runner Hub for relay access. Browse sessions, type in live terminals, follow mission feeds and answer requests. Phones and foldable covers use a single pane. See the [roadmap](docs/roadmap.md) for unfolded layouts and [architecture](docs/arch/arch.md) for the app and terminal design.
+Pair directly over LAN or Tailscale, or sign in to Runner Hub for relay access. Browse sessions, type in live terminals, follow mission feeds and answer requests. Phones and foldable covers use a single pane. See the [roadmap](docs/roadmap.md) for unfolded layouts, [architecture](docs/arch/arch.md) for the app and terminal design, and [Runner GT fork notes](docs/arch/runner-gt.md) for fork identity and release operations.
 
 ## Setup
 
@@ -26,7 +26,7 @@ This builds the debug APK, runs JVM tests and runs Android Lint in one Gradle in
 
 ## Project map
 
-- `app/`: Android application module (`com.wycstudios.runner.android`, Kotlin + Jetpack Compose + Material 3 Adaptive).
+- `app/`: Android application module (`applicationId = com.newnoob.runnergt.android`, Kotlin `namespace = com.wycstudios.runner.android`, Jetpack Compose + Material 3 Adaptive).
 - `gradle/libs.versions.toml`: version catalog for AGP, Kotlin, Compose BOM, Material 3 Adaptive, and WindowManager.
 - `scripts/copy-companion-fixtures.py`: refreshes pinned companion v1 golden fixtures and channel/CPace vectors from a local `runner` checkout.
 - `docs/`: product direction, architecture, roadmap, specs, implementation plans, tech notes, and validation records; start at [docs/README.md](docs/README.md).
@@ -34,4 +34,4 @@ This builds the debug APK, runs JVM tests and runs Android Lint in one Gradle in
 
 ## License
 
-GNU Affero General Public License v3.0 (AGPLv3). Copyright (c) 2026 Yicheng Wang (Jason Wang). See [`LICENSE`](LICENSE).
+GNU Affero General Public License v3.0 (AGPLv3). Upstream work Copyright (c) 2026 Yicheng Wang (Jason Wang); Runner GT fork maintained at [NewNoob2002/runner-android](https://github.com/NewNoob2002/runner-android). See [`LICENSE`](LICENSE).

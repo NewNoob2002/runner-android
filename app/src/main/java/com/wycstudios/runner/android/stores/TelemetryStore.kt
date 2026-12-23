@@ -1,5 +1,6 @@
 package com.wycstudios.runner.android.stores
 
+import com.wycstudios.runner.android.BuildConfig
 import com.wycstudios.runner.android.models.RouteKind
 import com.wycstudios.runner.android.services.connection.HostConnectionState
 import com.wycstudios.runner.android.services.keystore.LocalComputer
@@ -33,6 +34,7 @@ class TelemetryStore(
     private val build: TelemetryBuild,
     private val httpClient: TelemetryHttpClient,
     private val now: () -> Instant = Instant::now,
+    val heartbeatAvailable: Boolean = BuildConfig.ENABLE_HEARTBEAT,
 ) {
     val isDevBuild = build.isDevBuild
     private var retryAfter = Instant.MIN
@@ -41,42 +43,50 @@ class TelemetryStore(
     }
 
     init {
-        scope.launch {
-            activeConnection.map { (fingerprint, state) ->
-                val connected = state as? HostConnectionState.Connected
-                if (fingerprint != null && connected != null) fingerprint to connected.route else null
-            }.distinctUntilChanged().collect { active ->
-                if (active != null) {
-                    try {
-                        preferences.recordTelemetryRoute(active.second, now().toEpochMilli())
-                    } catch (_: IOException) {
-                        // A missed sample must not stop observing future connections.
+        if (heartbeatAvailable) {
+            scope.launch {
+                activeConnection.map { (fingerprint, state) ->
+                    val connected = state as? HostConnectionState.Connected
+                    if (fingerprint != null && connected != null) fingerprint to connected.route else null
+                }.distinctUntilChanged().collect { active ->
+                    if (active != null) {
+                        try {
+                            preferences.recordTelemetryRoute(active.second, now().toEpochMilli())
+                        } catch (_: IOException) {
+                            // A missed sample must not stop observing future connections.
+                        }
                     }
                 }
             }
-        }
-        scope.launch {
-            preferences.preferences.map { it.telemetryEnabled }.distinctUntilChanged().collectLatest { enabled ->
-                if (!enabled) return@collectLatest
-                while (currentCoroutineContext().isActive) {
-                    foreground.first { it }
-                    checkHeartbeat()
-                    val instant = now()
-                    val midnight = instant.atZone(UTC).toLocalDate().plusDays(1).atStartOfDay(UTC).toInstant()
-                    withTimeoutOrNull(midnight.toEpochMilli() - instant.toEpochMilli()) {
-                        foreground.first { !it }
+            scope.launch {
+                preferences.preferences.map { it.telemetryEnabled }.distinctUntilChanged().collectLatest { enabled ->
+                    if (!enabled) return@collectLatest
+                    while (currentCoroutineContext().isActive) {
+                        foreground.first { it }
+                        checkHeartbeat()
+                        val instant = now()
+                        val midnight = instant.atZone(UTC).toLocalDate().plusDays(1).atStartOfDay(UTC).toInstant()
+                        withTimeoutOrNull(midnight.toEpochMilli() - instant.toEpochMilli()) {
+                            foreground.first { !it }
+                        }
                     }
                 }
             }
         }
     }
 
-    fun setEnabled(enabled: Boolean) = preferences.setTelemetryEnabled(enabled)
+    fun setEnabled(enabled: Boolean) {
+        if (!heartbeatAvailable) return
+        preferences.setTelemetryEnabled(enabled)
+    }
 
-    fun resetInstallId() = preferences.resetTelemetryInstallId()
+    fun resetInstallId() {
+        if (!heartbeatAvailable) return
+        preferences.resetTelemetryInstallId()
+    }
 
     private suspend fun checkHeartbeat() {
-        if (!foreground.value || !preferences.current.telemetryEnabled) return
+        if (!heartbeatAvailable || !foreground.value || !preferences.current.telemetryEnabled) return
         try {
             val instant = now()
             val (host, state) = activeConnection.value

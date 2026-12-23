@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.wycstudios.runner.android.BuildConfig
 import com.wycstudios.runner.android.R
 import com.wycstudios.runner.android.RunnerApp
 
@@ -34,7 +35,7 @@ class ConnectionForegroundService : Service() {
             }
             else -> {
                 val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
-                    ?: "Runner keep-alive"
+                    ?: "Runner GT keep-alive"
                 val body = intent?.getStringExtra(EXTRA_BODY)?.takeIf { it.isNotBlank() }
                     ?: "Keeping your active computer warm across app switches."
                 val notification = buildKeepAliveNotification(context = this, title = title, body = body)
@@ -74,9 +75,9 @@ class ConnectionForegroundService : Service() {
 
     companion object {
         const val NOTIFICATION_ID: Int = 1001
-        const val ACTION_START_OR_UPDATE: String = "com.wycstudios.runner.android.keepalive.START_OR_UPDATE"
-        const val ACTION_DISCONNECT: String = "com.wycstudios.runner.android.keepalive.DISCONNECT"
-        const val ACTION_STOP: String = "com.wycstudios.runner.android.keepalive.STOP"
+        const val ACTION_START_OR_UPDATE: String = "${BuildConfig.APPLICATION_ID}.keepalive.START_OR_UPDATE"
+        const val ACTION_DISCONNECT: String = "${BuildConfig.APPLICATION_ID}.keepalive.DISCONNECT"
+        const val ACTION_STOP: String = "${BuildConfig.APPLICATION_ID}.keepalive.STOP"
         const val EXTRA_TITLE: String = "title"
         const val EXTRA_BODY: String = "body"
         private const val REQUEST_OPEN: Int = 10010

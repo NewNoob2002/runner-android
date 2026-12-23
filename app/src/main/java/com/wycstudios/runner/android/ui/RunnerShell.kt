@@ -186,6 +186,7 @@ fun RunnerShell(container: RunnerContainer) {
                     accountStore = container.accountStore,
                     hosts = container.hosts,
                     preferencesStore = container.preferencesStore,
+                    heartbeatAvailable = container.telemetryStore.heartbeatAvailable,
                     isDevBuild = container.telemetryStore.isDevBuild,
                     aboutSubtitle = updateState.settingsAboutSubtitle,
                     updateBadgeVersion = updateState.settingsBadgeVersion,
@@ -266,6 +267,7 @@ fun RunnerShell(container: RunnerContainer) {
                 )
 
                 Destination.SettingsPrivacy -> PrivacySettingsScreen(
+                    heartbeatAvailable = container.telemetryStore.heartbeatAvailable,
                     enabled = prefs.telemetryEnabled,
                     installId = prefs.telemetryInstallId,
                     isDevBuild = container.telemetryStore.isDevBuild,

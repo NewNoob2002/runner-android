@@ -3,6 +3,7 @@ package com.wycstudios.runner.android.services.keystore
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import com.wycstudios.runner.android.BuildConfig
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -273,7 +274,7 @@ class AndroidKeystoreSecretStore(
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val DEFAULT_KEY_ALIAS = "com.wycstudios.runner.android.secret_vault_v1"
+        private const val DEFAULT_KEY_ALIAS = "${BuildConfig.APPLICATION_ID}.secret_vault_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_LEN = 12
         private const val GCM_TAG_BITS = 128
