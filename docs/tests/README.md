@@ -6,10 +6,14 @@ Start with [Test Scope](../../AGENTS.md#test-scope). Name each changed behavior,
 |---|---|
 | Build or dependencies | Run `make verify` in the candidate worktree. Check the APK, JVM results and Android Lint report. |
 | Protocol, channel, connection or store | Run `make build` and `make test`. Exercise affected golden messages, transitions, ordering and recovery with injected transports. Use a real host for observable app behavior. |
-| Layout or navigation | Run `make emu DEVICE=<emulator-serial>` on the affected phone and foldable AVDs. Check Compact, back navigation and posture transitions as applicable. |
+| Layout or navigation | Run `make emu DEVICE=<emulator-serial>` on the affected AVDs. Check Compact and back navigation. Include posture transitions when the change or approved test scope calls for them. |
 | Terminal, input or lifecycle | Exercise affected paths on a real session. Check draft and scrollback continuity, settled viewport size, connection identity, Chinese IME composition, gestures or keyboard focus as applicable. |
 
 Only the maintainer runs `make device` on a physical phone or foldable. Record physical-device observations separately from emulator evidence. Missing prerequisites block a required case. Installing SDK components, NDKs or system images requires approval.
+
+## Emulator selection
+
+Before launching an emulator, write down the AVDs needed for the current approved test scope. Recheck that list after a scope change or candidate handoff and apply any newer maintainer direction. Use a phone AVD for Compact Settings checks. Add a foldable only when the change affects fold-specific behavior or the current approved scope calls for a foldable check. Run one AVD at a time unless the check requires simultaneous devices. When a device is removed from scope, stop its emulator and record its checks as Skipped with the scope decision.
 
 ## Built-in computer use on macOS
 

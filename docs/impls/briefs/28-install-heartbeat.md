@@ -39,16 +39,18 @@ Implement `docs/features/28-install-heartbeat.md`:
 
 1. **Automated (`coder`):** Pure-JVM tests covering the full Verification Matrix in `docs/features/28-install-heartbeat.md` (loopback HTTP `204`/`500`/`302`/timeout, UTC-day throttle, 1h cooldown, dev-build block, UUID clear/rotate, route usage 7d window/pruning, `remote_routes_enabled`, semver/ABI mapping, `PreferencesStore` compatibility). Run `make verify`, `make release`, and `git diff --check`.
 2. **Review (`reviewer`):** Audit full diff + new files for Option A fidelity, confirming `FirstLaunchScreen.kt` is untouched, privacy/security guarantees (redirects disabled, 5s timeout, dev guard, no leaked secrets/accounts/fingerprints), fold/recreation continuity, Dark & Light contrast, zero overflow at `360 dp`, and public-repo hygiene. Report concrete findings or `NO REMAINING MUST-FIX ISSUES` and list live checks for `qa`.
-3. **Live emulator QA (`qa` on `runner_phone` & `runner_fold` API 37 — no dev Runner host needed):**
-   - Start AVDs via the macOS disposable `.app` bundle procedure in `docs/tests/README.md#built-in-computer-use-on-macos`; install with `make emu DEVICE=emulator-<port>`.
+3. **Live emulator QA** uses only `runner_phone` on API 37 for this Compact Settings change. No dev Runner host is needed.
+   - Start the phone using the [disposable macOS app bundle procedure](../../tests/README.md#built-in-computer-use-on-macos) and install with `make emu DEVICE=emulator-<port>`.
    - Verify on fresh app data (`adb shell pm clear com.wycstudios.runner.android`) in **Runner Dark & Runner Light**:
      - **First Launch:** Confirm zero telemetry UI appears on First Launch; tap `Skip for now` to enter Sessions → Settings.
-     - **Settings Index & `Settings → Privacy` (`runner_phone` `412 × 915` & `runner_fold` cover `412 × 657`):** `Privacy` first in bottom card (`Shield`) showing `Dev build · Heartbeat off` on Debug APK (and `Anonymous heartbeat off` when toggled off); default ON with lowercase UUID v4, enabled `Reset`, and inline dev notice; `Reset` rotates to a distinct UUID v4; toggling OFF clears `Install ID` immediately and disables `Reset`; toggling back ON generates a fresh UUID v4; `Privacy guide` opens `https://runnersh.dev/docs/guides/privacy/`; rotation/fold/Activity recreation and force-stop preserve state; spot-check `Background & Alerts` switches.
-   - Record APK SHA-256 and per-check results in `docs/tests/runs/28-install-heartbeat-emu.md` (screenshots in `/tmp/runner-android-qa-28-telemetry/`). Stop QA emulators, unregister `.app` bundles, and clean `/tmp/runner-android-qa-28-avd` before finishing.
+     - At `412 × 915`, check that **Privacy** appears first in the bottom Settings card with the Shield icon. Verify the Debug subtitle changes from `Dev build · Heartbeat off` to `Anonymous heartbeat off` when disabled.
+     - In **Settings → Privacy**, verify the default ON state, lowercase UUID v4, enabled Reset and inline dev notice. Reset must rotate the UUID. Turning the switch OFF must immediately clear the ID and disable Reset. Turning it back ON must generate a fresh UUID. Confirm the guide opens `https://runnersh.dev/docs/guides/privacy/`.
+     - Check for clipping at `412 dp` and `360 dp`. Verify continuity across phone rotation and Activity recreation, then force-stop and relaunch to check persistence in both states. Spot-check the Background & Alerts switches.
+   - Record APK SHA-256 and per-check results in `docs/tests/runs/28-install-heartbeat-emu.md` (screenshots in `/tmp/runner-android-qa-28-telemetry/`). Stop the QA emulator, unregister its `.app` bundle, and clean `/tmp/runner-android-qa-28-avd` before finishing.
 
 ## 5. Handoffs
 
 - `coder` implements, runs `make verify`, `make release`, and `git diff --check`, and hands off branch, base `dd169ab`, files, and outputs to `reviewer`.
 - `reviewer` reviews; only `coder` fixes. After `NO REMAINING MUST-FIX ISSUES`, `coder` freezes candidate + Debug APK SHA-256 for `qa`.
-- `qa` runs live emulator QA, writes `docs/tests/runs/28-install-heartbeat-emu.md`, cleans up emulators, and reports `NO REMAINING MUST-FIX QA ISSUES` (or defects → `coder` → `reviewer` → `qa`).
+- `qa` runs live emulator QA, writes `docs/tests/runs/28-install-heartbeat-emu.md`, cleans up the emulator, and reports `NO REMAINING MUST-FIX QA ISSUES` (or defects → `coder` → `reviewer` → `qa`).
 - On clean QA, `coder` commits implementation + spec + brief + QA record cleanly on `feat/28-install-heartbeat`, pushes, opens a non-draft PR (`Fixes #28`), drives CI green, and reports the PR URL before stopping.
