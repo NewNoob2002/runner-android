@@ -35,7 +35,11 @@ data class PairedHostKeys(
     fun clientKeyPair(): X25519KeyPair {
         val raw = Fingerprint.decodeKey(clientPrivateKeyBase64)
             ?: throw IllegalStateException("Corrupt client private key for $fingerprint")
-        return X25519KeyPair.fromPrivateKey(raw)
+        return try {
+            X25519KeyPair.fromPrivateKey(raw)
+        } finally {
+            raw.fill(0)
+        }
     }
 
     fun hostPublicKey(): ByteArray =
