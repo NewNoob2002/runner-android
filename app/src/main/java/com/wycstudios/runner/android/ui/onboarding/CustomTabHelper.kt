@@ -8,6 +8,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.net.toUri
 
 object ExternalLinks {
+    const val PRIVACY_GUIDE_URL: String = "https://runnersh.dev/docs/guides/privacy/"
     const val RUNNER_DESKTOP_URL: String = "https://github.com/yicheng47/runner"
     const val RUNNER_ANDROID_URL: String = "https://github.com/yicheng47/runner-android"
     const val RUNNER_ANDROID_RELEASES_URL: String = "https://github.com/yicheng47/runner-android/releases"

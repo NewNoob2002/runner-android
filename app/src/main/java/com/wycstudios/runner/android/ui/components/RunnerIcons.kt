@@ -334,6 +334,12 @@ object RunnerIcons {
         moveTo(15f, 18f); lineTo(15.01f, 18f)
     }
 
+    val Shield: ImageVector = lucideIcon("Shield") {
+        moveTo(12f, 22f); curveTo(12f, 22f, 20f, 18f, 20f, 12f)
+        lineTo(20f, 5f); lineTo(12f, 2f); lineTo(4f, 5f); lineTo(4f, 12f)
+        curveTo(4f, 18f, 12f, 22f, 12f, 22f); close()
+    }
+
     val ShieldCheck: ImageVector = lucideIcon("ShieldCheck") {
         moveTo(12f, 22f); curveTo(12f, 22f, 20f, 18f, 20f, 12f)
         lineTo(20f, 5f); lineTo(12f, 2f); lineTo(4f, 5f); lineTo(4f, 12f)
@@ -511,6 +517,13 @@ object RunnerIcons {
         moveTo(21f, 5f); lineTo(9f, 5f); lineTo(3f, 12f); lineTo(9f, 19f); lineTo(21f, 19f); close()
         moveTo(12f, 9f); lineTo(17f, 15f)
         moveTo(17f, 9f); lineTo(12f, 15f)
+    }
+
+    val RotateCcw: ImageVector = lucideIcon("RotateCcw") {
+        moveTo(3f, 12f); curveTo(3f, 17f, 7f, 21f, 12f, 21f)
+        curveTo(17f, 21f, 21f, 17f, 21f, 12f); curveTo(21f, 7f, 17f, 3f, 12f, 3f)
+        curveTo(9.5f, 3f, 7.1f, 4f, 5.26f, 5.74f); lineTo(3f, 8f)
+        moveTo(3f, 3f); lineTo(3f, 8f); lineTo(8f, 8f)
     }
 
     val Refresh: ImageVector = lucideIcon("Refresh") {

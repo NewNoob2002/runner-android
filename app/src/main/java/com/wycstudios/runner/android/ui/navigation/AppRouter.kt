@@ -102,6 +102,7 @@ sealed interface Destination {
     data object SettingsAppearance : Destination
     data object SettingsTerminal : Destination
     data object SettingsBackground : Destination
+    data object SettingsPrivacy : Destination
     data object SettingsAbout : Destination
     data object SettingsHelp : Destination
 }

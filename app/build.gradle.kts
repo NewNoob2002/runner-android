@@ -1,3 +1,4 @@
+import com.wycstudios.runner.metadata.TelemetryVersionResolver
 import java.io.File
 import java.util.Locale
 import java.util.Properties
@@ -89,6 +90,11 @@ android {
         versionName = System.getenv("RUNNER_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "0.1.0"
         buildConfigField("boolean", "ENABLE_GITHUB_UPDATER", enableGithubUpdater.toString())
         buildConfigField("String", "RELEASE_CHANNEL", javaStringLiteral(releaseChannel))
+        val telemetryVersion = TelemetryVersionResolver.resolve(
+            buildInput("RUNNER_TELEMETRY_VERSION", "telemetryVersion"),
+            versionName,
+        )
+        buildConfigField("String", "TELEMETRY_VERSION", javaStringLiteral(telemetryVersion))
         buildConfigField("String", "BUILD_STAMP", javaStringLiteral(buildStamp))
         buildConfigField("String", "BUILD_SHA", javaStringLiteral(buildSha))
 
@@ -98,6 +104,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    sourceSets["test"].java.directories.add(rootProject.file("buildSrc/src/main/java").path)
 
     signingConfigs {
         if (hasReleaseSigning) {

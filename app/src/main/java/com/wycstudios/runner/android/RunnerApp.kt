@@ -16,6 +16,9 @@ import com.wycstudios.runner.android.services.keepalive.NotificationDispatcher
 import com.wycstudios.runner.android.services.keystore.AndroidKeystoreSecretStore
 import com.wycstudios.runner.android.services.keystore.LocalComputerStore
 import com.wycstudios.runner.android.services.keystore.SecretStore
+import com.wycstudios.runner.android.services.telemetry.OkHttpTelemetryHttpClient
+import com.wycstudios.runner.android.services.telemetry.TelemetryArch
+import com.wycstudios.runner.android.services.telemetry.TelemetryBuild
 import com.wycstudios.runner.android.services.update.AndroidApkInstaller
 import com.wycstudios.runner.android.services.update.ApkInstallHandler
 import com.wycstudios.runner.android.services.update.OkHttpUpdateHttpClient
@@ -23,6 +26,7 @@ import com.wycstudios.runner.android.services.update.ReleaseChannel
 import com.wycstudios.runner.android.stores.AccountStore
 import com.wycstudios.runner.android.stores.Hosts
 import com.wycstudios.runner.android.stores.PreferencesStore
+import com.wycstudios.runner.android.stores.TelemetryStore
 import com.wycstudios.runner.android.stores.UpdateStore
 import com.wycstudios.runner.android.ui.launch.ColdLaunchCoverGate
 import com.wycstudios.runner.android.ui.navigation.AppRouter
@@ -61,6 +65,7 @@ class RunnerContainer(
     val notificationDispatcher: NotificationDispatcher,
     val apkInstaller: ApkInstallHandler,
     val updateStore: UpdateStore,
+    val telemetryStore: TelemetryStore,
     private val coldLaunchCoverGate: ColdLaunchCoverGate = ColdLaunchCoverGate(),
 ) {
     fun consumeColdLaunchCover(hasSavedInstanceState: Boolean = false): Boolean =
@@ -154,6 +159,22 @@ class RunnerApp : Application() {
             notificationDispatcher = notificationDispatcher,
             apkInstaller = apkInstaller,
             updateStore = updateStore,
+            telemetryStore = TelemetryStore(
+                scope = appScope,
+                preferences = preferencesStore,
+                computers = localComputerStore,
+                account = accountStore.state,
+                foreground = keepAliveController.appInForeground,
+                activeConnection = hosts.activeConnectionState,
+                build = TelemetryBuild(
+                    version = BuildConfig.TELEMETRY_VERSION,
+                    stamp = BuildConfig.BUILD_STAMP,
+                    channel = BuildConfig.RELEASE_CHANNEL,
+                    arch = TelemetryArch.fromAbi(Build.SUPPORTED_ABIS.firstOrNull()),
+                    debug = BuildConfig.DEBUG,
+                ),
+                httpClient = OkHttpTelemetryHttpClient(),
+            ),
         )
 
         registerForegroundTracker(keepAliveController, notificationDispatcher, updateStore)

@@ -24,6 +24,7 @@ import com.wycstudios.runner.android.ui.onboarding.QrScannerScreen
 import com.wycstudios.runner.android.ui.sessions.SessionsScreen
 import com.wycstudios.runner.android.ui.settings.AppearanceScreen
 import com.wycstudios.runner.android.ui.settings.BackgroundAlertsScreen
+import com.wycstudios.runner.android.ui.settings.PrivacySettingsScreen
 import com.wycstudios.runner.android.ui.settings.SettingsAboutScreen
 import com.wycstudios.runner.android.ui.settings.SettingsAccountScreen
 import com.wycstudios.runner.android.ui.settings.SettingsHelpScreen
@@ -185,6 +186,7 @@ fun RunnerShell(container: RunnerContainer) {
                     accountStore = container.accountStore,
                     hosts = container.hosts,
                     preferencesStore = container.preferencesStore,
+                    isDevBuild = container.telemetryStore.isDevBuild,
                     aboutSubtitle = updateState.settingsAboutSubtitle,
                     updateBadgeVersion = updateState.settingsBadgeVersion,
                     onBack = { router.popBack() },
@@ -260,6 +262,15 @@ fun RunnerShell(container: RunnerContainer) {
                     hosts = container.hosts,
                     keepAliveController = container.keepAliveController,
                     notificationDispatcher = container.notificationDispatcher,
+                    onBack = { router.popBack() },
+                )
+
+                Destination.SettingsPrivacy -> PrivacySettingsScreen(
+                    enabled = prefs.telemetryEnabled,
+                    installId = prefs.telemetryInstallId,
+                    isDevBuild = container.telemetryStore.isDevBuild,
+                    onEnabledChange = container.telemetryStore::setEnabled,
+                    onReset = container.telemetryStore::resetInstallId,
                     onBack = { router.popBack() },
                 )
 

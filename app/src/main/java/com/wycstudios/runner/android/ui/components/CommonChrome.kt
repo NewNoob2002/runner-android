@@ -222,7 +222,7 @@ fun RunnerSecondaryButton(
 @Composable
 fun RunnerSwitch(
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    onCheckedChange: ((Boolean) -> Unit)?,
     enabled: Boolean = true,
 ) {
     val colors = RunnerThemeTokens.colors

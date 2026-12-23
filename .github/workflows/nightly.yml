@@ -63,6 +63,8 @@ jobs:
           fi
           short_sha="${sha:0:7}"
           stamp=$(date -u +%Y%m%d.%H%M)
+          release=$(git describe --tags --match 'v*' --abbrev=0 "$sha" 2>/dev/null || echo v0.1.0)
+          echo "RUNNER_TELEMETRY_VERSION=${release#v}" >> "$GITHUB_ENV"
           version_name="nightly.${short_sha}.${stamp}"
           version_code=$(( $(date -u +%s) / 60 ))
           apk_name="runner-android-nightly.${short_sha}.${stamp}.apk"
