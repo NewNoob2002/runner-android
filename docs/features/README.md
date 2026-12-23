@@ -6,4 +6,6 @@ A feature is filed as a GitHub issue with the `feature` skill, and its spec is w
 
 ## Active
 
-None currently in progress. Shipped feature decisions live in [`docs/arch/arch.md`](../arch/arch.md), and historical QA evidence stays in [`docs/tests/runs/`](../tests/runs/).
+- [`28-install-heartbeat.md`](./28-install-heartbeat.md) — Anonymous daily active-install heartbeat (`POST https://runnersh.dev/api/heartbeat`) and minimal single-card `Settings → Privacy` screen ([issue #28](https://github.com/yicheng47/runner-android/issues/28)).
+
+Shipped feature decisions live in [`docs/arch/arch.md`](../arch/arch.md), and historical QA evidence stays in [`docs/tests/runs/`](../tests/runs/).

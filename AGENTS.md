@@ -51,7 +51,7 @@ Do not download Android SDK packages, NDKs, or system images without authorizati
 
 List the changed behaviors and the checks that exercise them, including direct regressions. Run `make build` and `make test` after Kotlin or Gradle changes, or `make verify` to include lint. Drive real state machines with injected dependencies. Prefer tests for transitions, ordering, filtering, and continuity. Keep demo modes and test-only branches out of production code.
 
-Require live QA for visible UI and behavior a user can exercise in the app, including changes to state ownership across Activity recreation. Run the affected cases on the appropriate phone and foldable AVDs with `make emu`. Connect to the dev Runner for real host behavior. Test IME, gestures, and terminal input when those paths change. Only the maintainer runs physical-device checks. A docs-only or build-only change can be verified without live QA.
+Require live QA for visible UI and behavior a user can exercise in the app, including changes to state ownership across Activity recreation. Select AVDs using the [emulator selection procedure](docs/tests/README.md#emulator-selection) and run the affected cases with `make emu`. Connect to the dev Runner for real host behavior. Test IME, gestures, and terminal input when those paths change. Only the maintainer runs physical-device checks. A docs-only or build-only change can be verified without live QA.
 
 For macOS QA with built-in computer use, start the Android Emulator through a [disposable macOS app bundle](docs/tests/README.md#built-in-computer-use-on-macos). The standalone QEMU window can be invisible to the app picker. Select the bundle by ID and verify a harmless tap before starting the test.
 

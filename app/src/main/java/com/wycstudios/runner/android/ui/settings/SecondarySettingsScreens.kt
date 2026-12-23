@@ -988,7 +988,7 @@ private fun InfoRow(label: String, value: String) {
 }
 
 @Composable
-private fun LinkRow(title: String, onClick: () -> Unit) {
+internal fun LinkRow(title: String, onClick: () -> Unit) {
     val colors = RunnerThemeTokens.colors
     Row(
         modifier = Modifier

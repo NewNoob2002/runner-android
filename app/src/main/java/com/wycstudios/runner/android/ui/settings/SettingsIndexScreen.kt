@@ -51,6 +51,7 @@ fun SettingsIndexScreen(
     accountStore: AccountStore,
     hosts: Hosts,
     preferencesStore: PreferencesStore,
+    isDevBuild: Boolean,
     aboutSubtitle: String,
     updateBadgeVersion: String? = null,
     onBack: () -> Unit,
@@ -185,6 +186,17 @@ fun SettingsIndexScreen(
 
             item(key = "secondary_group") {
                 RunnerCard {
+                    SettingsNavRow(
+                        icon = RunnerIcons.Shield,
+                        title = "Privacy",
+                        subtitle = when {
+                            !prefs.telemetryEnabled -> "Anonymous heartbeat off"
+                            isDevBuild -> "Dev build · Heartbeat off"
+                            else -> "Anonymous heartbeat on"
+                        },
+                        onClick = { onNavigate(Destination.SettingsPrivacy) },
+                    )
+                    RunnerDivider()
                     SettingsNavRow(
                         icon = RunnerIcons.Info,
                         title = "About",

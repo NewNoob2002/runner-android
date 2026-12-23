@@ -14,6 +14,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.time.Instant
+import java.util.UUID
 import kotlin.math.roundToInt
 
 @Serializable
@@ -69,6 +71,10 @@ data class AppPreferences(
     val agentKeyRow: List<String> = DEFAULT_AGENT_KEY_ROW,
     val shellKeyRow: List<String> = DEFAULT_SHELL_KEY_ROW,
     val hasSkippedOnboarding: Boolean = false,
+    val telemetryEnabled: Boolean = true,
+    val telemetryInstallId: String? = null,
+    val telemetryLastSentAtIso: String? = null,
+    val telemetryRouteLastUsedMs: Map<String, Long> = emptyMap(),
     val idleAutoSleepMinutes: Int = DEFAULT_IDLE_AUTO_SLEEP_MINUTES,
     val notifyNeedsYou: Boolean = true,
     val notifyMissionAsk: Boolean = true,
@@ -96,6 +102,8 @@ data class AppPreferences(
             terminalLineHeight = normalizeLineHeight(terminalLineHeight),
             agentKeyRow = normalizeKeyRow(agentKeyRow, DEFAULT_AGENT_KEY_ROW),
             shellKeyRow = normalizeKeyRow(shellKeyRow, DEFAULT_SHELL_KEY_ROW),
+            telemetryInstallId = telemetryInstallId?.takeIf { telemetryEnabled && INSTALL_ID.matches(it) },
+            telemetryRouteLastUsedMs = telemetryRouteLastUsedMs.filterKeys { telemetryEnabled && it in TELEMETRY_ROUTES },
             idleAutoSleepMinutes = normalizeIdleAutoSleepMinutes(idleAutoSleepMinutes),
             lastUpdateCheckEpochMs = lastUpdateCheckEpochMs.coerceAtLeast(0L),
             skippedUpdateVersion = normalizedSkippedVersion,
@@ -104,6 +112,9 @@ data class AppPreferences(
     }
 
     companion object {
+        private val INSTALL_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+        private val TELEMETRY_ROUTES = setOf("lan", "relay", "tailscale")
+
         const val MIN_UI_TEXT_SIZE_SP: Int = 14
         const val DEFAULT_UI_TEXT_SIZE_SP: Int = 17
         const val MAX_UI_TEXT_SIZE_SP: Int = 20
@@ -279,6 +290,47 @@ class PreferencesStore(
 
     fun setHasSkippedOnboarding(skipped: Boolean) = update {
         it.copy(hasSkippedOnboarding = skipped)
+    }
+
+    fun setTelemetryEnabled(enabled: Boolean) = update {
+        it.copy(
+            telemetryEnabled = enabled,
+            telemetryInstallId = if (enabled) it.telemetryInstallId ?: UUID.randomUUID().toString() else null,
+        )
+    }
+
+    fun resetTelemetryInstallId() = update {
+        if (!it.telemetryEnabled) return@update it
+        var id: String
+        do {
+            id = UUID.randomUUID().toString()
+        } while (id == it.telemetryInstallId)
+        it.copy(telemetryInstallId = id)
+    }
+
+    fun prepareHeartbeat(nowMs: Long, activeRoute: RouteKind? = null) = update {
+        if (!it.telemetryEnabled) return@update it
+        it.copy(
+            telemetryInstallId = it.telemetryInstallId ?: UUID.randomUUID().toString(),
+            telemetryRouteLastUsedMs = it.recentRoutes(nowMs, activeRoute),
+        )
+    }
+
+    fun recordTelemetryRoute(route: RouteKind, nowMs: Long) = update {
+        if (!it.telemetryEnabled) return@update it
+        it.copy(telemetryRouteLastUsedMs = it.recentRoutes(nowMs, route))
+    }
+
+    private fun AppPreferences.recentRoutes(nowMs: Long, route: RouteKind?): Map<String, Long> {
+        val recent = telemetryRouteLastUsedMs.filterValues { it in (nowMs - 7 * 86_400_000L)..nowMs }
+        val key = route?.wireName ?: return recent
+        val last = recent[key]
+        if (last != null && nowMs - last < 60_000L) return recent
+        return recent + (key to nowMs)
+    }
+
+    fun recordHeartbeatSuccess(at: Instant) = update {
+        it.copy(telemetryLastSentAtIso = at.toString())
     }
 
     fun setIdleAutoSleepMinutes(minutes: Int) = update {
