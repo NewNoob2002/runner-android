@@ -79,7 +79,7 @@ Product and UX come first: UI is designed in Pencil before implementation. Singl
 
 ## Commit And PR Conventions
 
-- Commit, push, open a PR, or merge only when explicitly authorized, including in a mission brief. While a fix is being tested live on a physical device, wait for confirmation before committing.
+- An authorized crew mission ends in an open pull request by default: the crew works on its own branch in its own worktree, commits, pushes, opens a non-draft PR against `main` after clean review and QA, and drives CI green, then stops for the maintainer to review and merge. Outside a crew mission, commit, push, open a PR, or merge only when explicitly authorized; while a fix is being tested live on a physical device, wait for confirmation before committing.
 - Destructive commands (`git reset --hard`, `git checkout .`, `git clean -f`, force pushes, deleting data outside temp paths) need confirmation each time.
 - Focused commits with an imperative subject. Common scopes: `ui`, `fold`, `terminal`, `pairing`, `protocol`, `channel`, `route`, `service`, `build`, `docs`.
 - A standalone doc-only change is committed straight to `main` with no branch or PR when authorized. A feature's spec, implementation plan, mission brief, and test record stay on its feature branch and land with the code.
@@ -98,18 +98,20 @@ The root checkout stays on `main`. Each worktree keeps its own Gradle `build/` o
 
 ## Crew Missions
 
-Use a trio for work needing live QA. Before launch, create the branch worktree and write the [brief](docs/impls/briefs/README.md) there. Keep the goal under 8 KB. Commit the brief only when authorized.
+Use a trio for work needing live QA. Before launch, create the branch worktree and write the [brief](docs/impls/briefs/README.md) there. Keep the goal under 8 KB.
 
 ```sh
 runner mission start --crew <crew> --cwd <absolute-worktree> --goal-file <brief>
 ```
+
+A crew mission ends in an open pull request by default. The crew works on its own branch in its own worktree, commits, pushes, opens a non-draft PR against `main` after clean review and QA, and drives CI green; then it stops. The maintainer reviews the PR and merges it, or explicitly asks to merge after review and CI are clean. Crews do not tag or cut a release without explicit authorization. A brief's authorization states only what is specific to its mission: the approved crew and any exception to these defaults.
 
 Keep the whole crew in that worktree. Use Runner messages for handoffs. A linked chat receives mission reports directly; do not start an extra feed watcher.
 
 1. The coder owns implementation and automated checks, then hands the candidate to the reviewer. Identify the branch, revision, and any uncommitted changes, including new files.
 2. The reviewer inspects that candidate, reports concrete findings, and names required live checks or explains why none apply. Only the coder makes fixes.
 3. After clean review, QA verifies the same candidate using the [QA procedure](docs/tests/README.md), including the [macOS emulator setup](docs/tests/README.md#built-in-computer-use-on-macos) for built-in computer use, and returns evidence and gaps. If the check requires the dev Runner, QA asks the operator to provide it. The operator owns the desktop lock and app lifecycle.
-4. Return failures to the coder, repeat affected review and checks, and report unresolved gaps. Keep implementation, spec, brief, and test evidence together when committing is authorized.
+4. Return failures to the coder, repeat affected review and checks, and report unresolved gaps. After clean review and QA, keep implementation, spec, brief, and test evidence together on the branch, fold any brief-only commit cleanly, push, open a non-draft PR linking the issue, and drive CI green before stopping.
 
 ## Release documentation
 
