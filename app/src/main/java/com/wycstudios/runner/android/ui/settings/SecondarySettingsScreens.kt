@@ -292,7 +292,7 @@ fun SettingsAboutScreen(
                         RunnerDivider()
                         InfoRow("Distribution", "GitHub Releases")
                     } else {
-                        InfoRow("Application", "Runner Android")
+                        InfoRow("Application", "Runner GT")
                         RunnerDivider()
                         InfoRow("Version", updateState.detailsInstalledVersion)
                         val buildValue = updateState.detailsBuildValue
@@ -317,7 +317,7 @@ fun SettingsAboutScreen(
                         }
                         RunnerDivider()
                     }
-                    LinkRow("Runner Android on GitHub") {
+                    LinkRow("Runner GT on GitHub") {
                         ExternalLinks.openInCustomTab(context, ExternalLinks.RUNNER_ANDROID_URL)
                     }
                     RunnerDivider()
@@ -384,7 +384,7 @@ private fun AboutUpdateHeroCard(
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Runner Android",
+                            text = "Runner GT",
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.fg,
                             maxLines = 1,
@@ -681,7 +681,7 @@ private fun UpdateHeroStatusRow(
                         .background(colors.accent),
                 )
                 Text(
-                    text = "Runner ${release.displayVersion} is available$sizeSuffix",
+                    text = "Runner GT ${release.displayVersion} is available$sizeSuffix",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.fg,
                     maxLines = 2,
@@ -691,7 +691,7 @@ private fun UpdateHeroStatusRow(
 
             is UpdateStage.Downloading -> {
                 Text(
-                    text = "Downloading Runner ${stage.release.displayVersion}…",
+                    text = "Downloading Runner GT ${stage.release.displayVersion}…",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.fg,
                     maxLines = 2,
@@ -702,7 +702,7 @@ private fun UpdateHeroStatusRow(
             is UpdateStage.Verifying -> {
                 AccentSpinner(size = 13.dp, strokeWidth = 1.6.dp)
                 Text(
-                    text = "Verifying SHA-256 checksum…",
+                    text = "Verifying checksum and APK signature…",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.fg,
                     maxLines = 2,
@@ -718,7 +718,7 @@ private fun UpdateHeroStatusRow(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "Runner ${stage.release.displayVersion} verified · Ready to install",
+                    text = "Runner GT ${stage.release.displayVersion} verified · Ready to install",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.fg,
                     maxLines = 2,

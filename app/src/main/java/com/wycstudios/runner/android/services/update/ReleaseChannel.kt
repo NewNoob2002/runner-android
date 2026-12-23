@@ -12,13 +12,13 @@ enum class ReleaseChannel(
         wireValue = "production",
         displayName = "Stable",
         releaseApiUrl = UpdateHttpClient.LATEST_RELEASE_URL,
-        releasePageUrl = "https://github.com/yicheng47/runner-android/releases/latest",
+        releasePageUrl = "https://github.com/NewNoob2002/runner-android/releases/latest",
     ),
     Nightly(
         wireValue = "nightly",
         displayName = "Nightly",
         releaseApiUrl = UpdateHttpClient.NIGHTLY_RELEASE_URL,
-        releasePageUrl = "https://github.com/yicheng47/runner-android/releases/tag/nightly",
+        releasePageUrl = "https://github.com/NewNoob2002/runner-android/releases/tag/nightly",
     );
 
     val autoCheckIntervalMs: Long

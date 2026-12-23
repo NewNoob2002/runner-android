@@ -21,8 +21,25 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
+      - name: Check signing secrets
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.RUNNER_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.RUNNER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RUNNER_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RUNNER_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASS" || -z "$KEY_ALIAS" || -z "$KEY_PASS" ]]; then
+            echo "Release signing secrets are not configured in ${GITHUB_REPOSITORY}; skipping automatic nightly dispatch."
+            echo "Skipped automatic nightly dispatch: release signing secrets are not configured in \`${GITHUB_REPOSITORY}\`." >> "$GITHUB_STEP_SUMMARY"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
       - name: Check for a merge and cancel older timers
         id: merge
+        if: steps.signing.outputs.configured == 'true'
         run: |
           parents=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}" --jq '.parents | length')
           if [[ "$parents" -lt 2 ]]; then

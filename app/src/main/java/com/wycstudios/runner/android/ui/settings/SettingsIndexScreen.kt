@@ -46,11 +46,23 @@ import com.wycstudios.runner.android.ui.theme.AppearanceMode
 import com.wycstudios.runner.android.ui.theme.RunnerThemeTokens
 import com.wycstudios.runner.android.ui.theme.RunnerThemes
 
+internal fun privacySettingsSubtitle(
+    heartbeatAvailable: Boolean,
+    telemetryEnabled: Boolean,
+    isDevBuild: Boolean,
+): String = when {
+    !heartbeatAvailable -> "Disabled in Runner GT"
+    !telemetryEnabled -> "Anonymous heartbeat off"
+    isDevBuild -> "Dev build · Heartbeat off"
+    else -> "Anonymous heartbeat on"
+}
+
 @Composable
 fun SettingsIndexScreen(
     accountStore: AccountStore,
     hosts: Hosts,
     preferencesStore: PreferencesStore,
+    heartbeatAvailable: Boolean,
     isDevBuild: Boolean,
     aboutSubtitle: String,
     updateBadgeVersion: String? = null,
@@ -189,11 +201,11 @@ fun SettingsIndexScreen(
                     SettingsNavRow(
                         icon = RunnerIcons.Shield,
                         title = "Privacy",
-                        subtitle = when {
-                            !prefs.telemetryEnabled -> "Anonymous heartbeat off"
-                            isDevBuild -> "Dev build · Heartbeat off"
-                            else -> "Anonymous heartbeat on"
-                        },
+                        subtitle = privacySettingsSubtitle(
+                            heartbeatAvailable = heartbeatAvailable,
+                            telemetryEnabled = prefs.telemetryEnabled,
+                            isDevBuild = isDevBuild,
+                        ),
                         onClick = { onNavigate(Destination.SettingsPrivacy) },
                     )
                     RunnerDivider()

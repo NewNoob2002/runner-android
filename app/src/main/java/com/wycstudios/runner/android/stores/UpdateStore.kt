@@ -1,6 +1,8 @@
 package com.wycstudios.runner.android.stores
 
 import com.wycstudios.runner.android.BuildConfig
+import com.wycstudios.runner.android.services.update.ApkPackageVerifier
+import com.wycstudios.runner.android.services.update.ApkVerificationResult
 import com.wycstudios.runner.android.services.update.GitHubReleaseParser
 import com.wycstudios.runner.android.services.update.InstallLaunchResult
 import com.wycstudios.runner.android.services.update.NightlyVersion
@@ -71,8 +73,8 @@ data class UpdateUiState(
 
     val settingsAboutSubtitle: String
         get() = when (channel) {
-            ReleaseChannel.Production -> "Runner v${installedVersionName.trim().removePrefix("v")}"
-            ReleaseChannel.Nightly -> "Runner $installedNightlyTag"
+            ReleaseChannel.Production -> "Runner GT v${installedVersionName.trim().removePrefix("v")}"
+            ReleaseChannel.Nightly -> "Runner GT $installedNightlyTag"
         }
 
     val aboutHeroInstalledPill: String
@@ -118,6 +120,7 @@ class UpdateStore(
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val canRequestPackageInstallsProvider: () -> Boolean = { false },
+    private val apkPackageVerifier: ApkPackageVerifier,
     private val releaseApiUrl: String = releaseChannel.releaseApiUrl,
 ) {
     private val stateLock = Any()
@@ -132,7 +135,7 @@ class UpdateStore(
     private val isUnstampedNightly: Boolean =
         releaseChannel == ReleaseChannel.Nightly && normalizedBuildStamp == null
     private val autoCheckIntervalMs: Long = releaseChannel.autoCheckIntervalMs
-    private val userAgent: String = "runner-android/${installedVersionName.trim().ifEmpty { "0.1.0" }}"
+    private val userAgent: String = "runner-gt-android/${installedVersionName.trim().ifEmpty { "0.1.0" }}"
 
     private var activeJob: Job? = null
     private var activeCheckIsManual: Boolean = false
@@ -412,6 +415,22 @@ class UpdateStore(
                         awaitingInstallPermission = true
                     }
                 }
+                InstallLaunchResult.VerificationFailed -> {
+                    awaitingInstallPermission = false
+                    val ready = _state.value.stage as? UpdateStage.ReadyToInstall
+                    if (ready != null) {
+                        runCatching { ready.apkFile.delete() }
+                        verifiedApkFile = null
+                        apkOwnerGeneration = 0L
+                        publishStageLocked(
+                            UpdateStage.Failed(
+                                message = "Download failed · Package or signing verification failed",
+                                failedRelease = ready.release,
+                            ),
+                            clearPendingInstall = true,
+                        )
+                    }
+                }
                 InstallLaunchResult.Failed -> {
                     awaitingInstallPermission = false
                     val ready = _state.value.stage as? UpdateStage.ReadyToInstall
@@ -636,6 +655,20 @@ class UpdateStore(
                     partFile = partFile,
                     apkFile = apkFile,
                     message = "Download failed · Checksum mismatch",
+                )
+                return
+            }
+
+            val packageVerification = withContext(ioDispatcher) {
+                apkPackageVerifier.verify(apkFile)
+            }
+            if (packageVerification != ApkVerificationResult.Verified) {
+                failDownload(
+                    generation = generation,
+                    release = release,
+                    partFile = partFile,
+                    apkFile = apkFile,
+                    message = packageVerificationFailureMessage(packageVerification),
                 )
                 return
             }
@@ -909,6 +942,13 @@ class UpdateStore(
         checksumsDownloadUrl = checksumsDownloadUrl,
         publishedAt = publishedAt,
     )
+
+    private fun packageVerificationFailureMessage(result: ApkVerificationResult): String = when (result) {
+        ApkVerificationResult.Verified -> ""
+        is ApkVerificationResult.PackageNameMismatch -> "Download failed · Package name mismatch"
+        ApkVerificationResult.SignatureMismatch -> "Download failed · Signing certificate mismatch"
+        is ApkVerificationResult.InvalidApk -> "Download failed · Invalid APK package"
+    }
 
     private fun checkFailureMessage(err: Throwable): String = when (err) {
         is SecurityException -> "Couldn't reach GitHub · Untrusted redirect"

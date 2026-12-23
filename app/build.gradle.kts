@@ -83,12 +83,13 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.wycstudios.runner.android"
+        applicationId = "com.newnoob.runnergt.android"
         minSdk = 31
         targetSdk = 37
         versionCode = System.getenv("RUNNER_VERSION_CODE")?.trim()?.toIntOrNull() ?: 1
         versionName = System.getenv("RUNNER_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "0.1.0"
         buildConfigField("boolean", "ENABLE_GITHUB_UPDATER", enableGithubUpdater.toString())
+        buildConfigField("boolean", "ENABLE_HEARTBEAT", "false")
         buildConfigField("String", "RELEASE_CHANNEL", javaStringLiteral(releaseChannel))
         val telemetryVersion = TelemetryVersionResolver.resolve(
             buildInput("RUNNER_TELEMETRY_VERSION", "telemetryVersion"),

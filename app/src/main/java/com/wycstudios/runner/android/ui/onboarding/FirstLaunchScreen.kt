@@ -63,7 +63,7 @@ fun FirstLaunchScreen(
         RunnerBrandMark(size = 76.dp)
         Spacer(modifier = Modifier.height(22.dp))
         Text(
-            text = "Runner",
+            text = "Runner GT",
             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
             color = colors.fg,
         )

@@ -1,5 +1,7 @@
 package com.wycstudios.runner.android.stores
 
+import com.sun.net.httpserver.HttpServer
+import com.wycstudios.runner.android.BuildConfig
 import com.wycstudios.runner.android.models.Account
 import com.wycstudios.runner.android.models.Computer
 import com.wycstudios.runner.android.models.DirectEndpoint
@@ -10,8 +12,11 @@ import com.wycstudios.runner.android.services.keystore.LocalComputerStore
 import com.wycstudios.runner.android.services.keystore.RelayRef
 import com.wycstudios.runner.android.services.telemetry.HeartbeatMeta
 import com.wycstudios.runner.android.services.telemetry.HeartbeatPayload
+import com.wycstudios.runner.android.services.telemetry.OkHttpTelemetryHttpClient
 import com.wycstudios.runner.android.services.telemetry.TelemetryBuild
 import com.wycstudios.runner.android.services.telemetry.TelemetryHttpClient
+import com.wycstudios.runner.android.ui.settings.privacySettingsSubtitle
+import com.wycstudios.runner.android.ui.settings.resolvePrivacyDisplayState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -30,8 +35,10 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.net.InetSocketAddress
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TelemetryStoreTest {
@@ -46,6 +53,7 @@ class TelemetryStoreTest {
         val scope: TestScope,
         val dir: File = temp.newFolder(),
         build: TelemetryBuild = release,
+        heartbeatAvailable: Boolean = true,
         var respond: suspend () -> Boolean = { true },
     ) {
         val prefs = PreferencesStore(dir)
@@ -61,6 +69,7 @@ class TelemetryStoreTest {
                 respond()
             },
             now = { start.plusMillis(scope.testScheduler.currentTime) },
+            heartbeatAvailable = heartbeatAvailable,
         )
 
         fun enterForeground() {
@@ -327,5 +336,82 @@ class TelemetryStoreTest {
         f.store.setEnabled(false)
         f.connect(RouteKind.Tailscale)
         assertTrue(f.prefs.current.telemetryRouteLastUsedMs.isEmpty())
+    }
+
+    @Test
+    fun compileTimeDisabledHeartbeatNeverSendsOrMutatesPreferencesAndPrivacyUiIsHonest() = runTest {
+        assertFalse(BuildConfig.ENABLE_HEARTBEAT)
+        val dir = temp.newFolder("compile-disabled-heartbeat")
+        val prefs = PreferencesStore(dir)
+        val computers = LocalComputerStore(dir)
+        val account = MutableStateFlow<AccountState>(AccountState.SignedOut())
+        val foreground = MutableStateFlow(false)
+        val connection = MutableStateFlow<Pair<String?, HostConnectionState>>(null to HostConnectionState.Disconnected)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = AtomicInteger()
+        server.createContext("/") { exchange ->
+            exchange.use {
+                requests.incrementAndGet()
+                it.sendResponseHeaders(204, -1)
+            }
+        }
+        server.start()
+        try {
+            // Use default heartbeatAvailable (= BuildConfig.ENABLE_HEARTBEAT) and default OkHttpTelemetryHttpClient.
+            val store = TelemetryStore(
+                scope = backgroundScope,
+                preferences = prefs,
+                computers = computers,
+                account = account,
+                foreground = foreground,
+                activeConnection = connection,
+                build = release,
+                httpClient = OkHttpTelemetryHttpClient("http://127.0.0.1:${server.address.port}/api/heartbeat"),
+                now = { start.plusMillis(testScheduler.currentTime) },
+            )
+            assertFalse(store.heartbeatAvailable)
+            assertFalse(store.isDevBuild)
+
+            foreground.value = true
+            runCurrent()
+            connection.value = fp to HostConnectionState.Connected(RouteKind.Lan, Welcome(1, "Host", "1", "linux"))
+            runCurrent()
+            store.setEnabled(false)
+            store.setEnabled(true)
+            store.resetInstallId()
+            advanceTimeBy(2 * 86_400_000L)
+            runCurrent()
+            foreground.value = false
+            runCurrent()
+            foreground.value = true
+            runCurrent()
+
+            assertEquals(0, requests.get())
+            assertNull(prefs.current.telemetryInstallId)
+            assertNull(prefs.current.telemetryLastSentAtIso)
+            assertTrue(prefs.current.telemetryRouteLastUsedMs.isEmpty())
+
+            // Privacy UI state must honestly report disabled status even on stamped release builds.
+            assertEquals(
+                "Disabled in Runner GT",
+                privacySettingsSubtitle(heartbeatAvailable = store.heartbeatAvailable, telemetryEnabled = true, isDevBuild = false),
+            )
+            val display = resolvePrivacyDisplayState(
+                heartbeatAvailable = store.heartbeatAvailable,
+                enabled = true,
+                installId = "a4f91c20-7d3e-4b82-9e14-2c6a8d0f31b7",
+                isDevBuild = false,
+            )
+            assertFalse(display.switchChecked)
+            assertFalse(display.switchEnabled)
+            assertFalse(display.installIdEnabled)
+            assertFalse(display.isInstallIdMonospace)
+            assertTrue(display.noticeText.orEmpty().contains("Runner GT"))
+            assertTrue(display.noticeText.orEmpty().contains("runnersh.dev"))
+            assertFalse(display.installIdText.contains("a4f91c20"))
+            assertTrue(display.installIdText.contains("Disabled"))
+        } finally {
+            server.stop(0)
+        }
     }
 }

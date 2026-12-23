@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationManagerCompat
+import com.wycstudios.runner.android.BuildConfig
 import com.wycstudios.runner.android.RunnerApp
 
 class NotificationActionReceiver : BroadcastReceiver() {
@@ -27,8 +28,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION_MUTE_HOST: String = "com.wycstudios.runner.android.notifications.MUTE_HOST"
-        const val ACTION_DISCONNECT: String = "com.wycstudios.runner.android.notifications.DISCONNECT_KEEPALIVE"
+        const val ACTION_MUTE_HOST: String = "${BuildConfig.APPLICATION_ID}.notifications.MUTE_HOST"
+        const val ACTION_DISCONNECT: String = "${BuildConfig.APPLICATION_ID}.notifications.DISCONNECT_KEEPALIVE"
         const val EXTRA_HOST_FP: String = "host_fp"
         const val EXTRA_NOTIFICATION_ID: String = "notification_id"
         private const val REQUEST_DISCONNECT: Int = 10011
